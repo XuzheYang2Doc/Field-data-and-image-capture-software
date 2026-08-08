@@ -21,8 +21,8 @@
         </activity>
 
         <provider
-            android:name=".ImageFileProvider"
-            android:authorities="com.fieldcapture.app.files"
+            android:name=".io.ImageFileProvider"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

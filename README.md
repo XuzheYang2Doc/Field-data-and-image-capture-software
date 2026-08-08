@@ -1,6 +1,8 @@
 # 田间图像采集 Android
 
-轻量原生 Android 应用，用于从 Excel 地图矩阵导入田间小区，按 S 形或按列路线调用系统相机采集原图，并支持连拍、语音播报和可选病害等级快评。
+轻量 Android 应用，用于从 Excel 地图矩阵导入田间小区，按 S 形或按列路线调用系统相机采集原图，并支持连拍、语音播报和可选病害等级快评。
+
+当前版本：2.0.0
 
 ## 当前功能
 
@@ -14,19 +16,27 @@
 - 地图可视化显示未完成、已拍、完成、跳过和缺失。
 - CSV 记录导出和地图状态导出。
 
+## 2.0 架构
+
+- Kotlin 重写业务代码。
+- Jetpack Compose + Material 3 构建界面。
+- Room 管理任务、小区和照片数据。
+- Activity Result API 处理 Excel 选择和系统相机拍照返回。
+- 保留轻量 `.xlsx` ZIP/XML 解析，避免引入大型 Excel 库。
+- 继续调用系统相机，保证成像质量、对焦和用户习惯稳定。
+
 ## 构建
 
 本机已使用以下工具链构建通过：
 
 - Android SDK：`E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\android-sdk`
 - Gradle：`E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\gradle-8.7`
-- JDK：`C:\Users\WINDOWS\AppData\Local\Programs\PyCharm 2025.1\jbr`
+- JDK：`.tools\microsoft-jdk17\jdk-17.0.20+8`
 
 构建命令：
 
 ```powershell
-$env:JAVA_HOME='C:\Users\WINDOWS\AppData\Local\Programs\PyCharm 2025.1\jbr'
+$env:JAVA_HOME='E:\田间图像采集软件\.tools\microsoft-jdk17\jdk-17.0.20+8'
 $env:ANDROID_HOME='E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\android-sdk'
 & 'E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\gradle-8.7\bin\gradle.bat' :app:assembleRelease
 ```
-

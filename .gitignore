@@ -4,6 +4,7 @@ app/build/
 local.properties
 *.iml
 .idea/
+.tools/
 captures/
 *.apk
 *.ap_
