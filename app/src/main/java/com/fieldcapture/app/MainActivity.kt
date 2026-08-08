@@ -76,14 +76,19 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val viewModel: MainViewModel by viewModels()
+    private lateinit var assetSpeechPlayer: AssetSpeechPlayer
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var pendingSpeech: String? = null
-    private var ttsWarningShown = false
+    private var speechWarningShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tts = TextToSpeech(this, this)
+        assetSpeechPlayer = AssetSpeechPlayer(this)
+        try {
+            tts = TextToSpeech(this, this)
+        } catch (_: Throwable) {
+            ttsReady = false
+        }
 
         setContent {
             FieldTheme {
@@ -187,47 +192,43 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         tts?.stop()
         tts?.shutdown()
+        assetSpeechPlayer.release()
         super.onDestroy()
     }
 
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             ttsReady = false
-            showTtsWarning()
             return
         }
-        val chineseResult = tts?.setLanguage(Locale.CHINA) ?: TextToSpeech.LANG_MISSING_DATA
-        ttsReady = chineseResult != TextToSpeech.LANG_MISSING_DATA &&
-            chineseResult != TextToSpeech.LANG_NOT_SUPPORTED
-        if (!ttsReady) {
-            val fallbackResult = tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.LANG_MISSING_DATA
-            ttsReady = fallbackResult != TextToSpeech.LANG_MISSING_DATA &&
-                fallbackResult != TextToSpeech.LANG_NOT_SUPPORTED
-        }
-        if (ttsReady) {
-            tts?.setSpeechRate(1.05f)
-            pendingSpeech?.let { text ->
-                pendingSpeech = null
-                speak(text)
-            }
-        } else {
-            showTtsWarning()
-        }
+        ttsReady = configureChineseTts()
+        if (ttsReady) tts?.setSpeechRate(1.05f)
     }
 
     private fun speak(text: String) {
-        if (!ttsReady) {
-            pendingSpeech = text
-            return
+        if (ttsReady) {
+            val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "field-capture-${System.currentTimeMillis()}")
+            if (result != TextToSpeech.ERROR) return
         }
-        val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "field-capture-${System.currentTimeMillis()}")
-        if (result == TextToSpeech.ERROR) showTtsWarning()
+        if (!assetSpeechPlayer.speak(text)) showSpeechWarning()
     }
 
-    private fun showTtsWarning() {
-        if (ttsWarningShown) return
-        ttsWarningShown = true
-        Toast.makeText(this, "系统语音引擎不可用，请检查文字转语音和媒体音量", Toast.LENGTH_LONG).show()
+    private fun configureChineseTts(): Boolean {
+        val locales = listOf(Locale.CHINA, Locale.SIMPLIFIED_CHINESE, Locale.CHINESE)
+        return locales.any { locale ->
+            when (tts?.setLanguage(locale) ?: TextToSpeech.LANG_MISSING_DATA) {
+                TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED -> false
+                else -> true
+            }
+        }
+    }
+
+    private fun showSpeechWarning() {
+        if (speechWarningShown) return
+        speechWarningShown = true
+        runOnUiThread {
+            Toast.makeText(this, "内置中文播报资源不可用，请检查媒体音量", Toast.LENGTH_LONG).show()
+        }
     }
 }
 
