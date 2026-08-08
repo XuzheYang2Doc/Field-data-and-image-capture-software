@@ -2,7 +2,7 @@
 
 轻量 Android 应用，用于从 Excel 地图矩阵导入田间小区，按 S 形或按列路线调用系统相机采集原图，并支持连拍、语音播报和可选病害等级快评。
 
-当前版本：2.0.0
+当前版本：2.0.1
 
 ## 当前功能
 
@@ -15,6 +15,7 @@
 - 任务级开关：快速勾选、连拍、语音播报。
 - 地图可视化显示未完成、已拍、完成、跳过和缺失。
 - CSV 记录导出和地图状态导出。
+- 语音播报在 TTS 初始化前会自动缓存，初始化完成后补播。
 
 ## 2.0 架构
 
@@ -30,13 +31,27 @@
 本机已使用以下工具链构建通过：
 
 - Android SDK：`E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\android-sdk`
-- Gradle：`E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\gradle-8.7`
-- JDK：`.tools\microsoft-jdk17\jdk-17.0.20+8`
+- Gradle Wrapper：`gradlew.bat`
+- JDK：17
 
 构建命令：
 
 ```powershell
-$env:JAVA_HOME='E:\田间图像采集软件\.tools\microsoft-jdk17\jdk-17.0.20+8'
-$env:ANDROID_HOME='E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\android-sdk'
-& 'E:\yolo11_sb_det_paper\ultralytics-main-0618\.android_toolchain\gradle-8.7\bin\gradle.bat' :app:assembleRelease
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:assembleRelease
 ```
+
+## 正式签名
+
+正式 APK 需要项目根目录存在 `keystore.properties`，并指向本机保存的 release keystore。
+
+为安全起见，以下文件不要上传到公开 GitHub 仓库：
+
+- `keystore.properties`
+- `release-keystore/`
+- `.tools/`
+- `local.properties`
+- `.gradle/`
+- `app/build/`
+
+本项目的正式签名 APK 已在本机生成，文件位于 `dist/field-image-capture-v2.0.1-official-release.apk`。

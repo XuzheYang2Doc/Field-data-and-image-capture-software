@@ -5,6 +5,9 @@ local.properties
 *.iml
 .idea/
 .tools/
+release-keystore/
+keystore.properties
+github-upload/
 captures/
 *.apk
 *.ap_

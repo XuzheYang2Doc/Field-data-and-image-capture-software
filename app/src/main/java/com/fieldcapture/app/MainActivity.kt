@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val viewModel: MainViewModel by viewModels()
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var pendingSpeech: String? = null
+    private var ttsWarningShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -189,16 +191,43 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        ttsReady = status == TextToSpeech.SUCCESS
+        if (status != TextToSpeech.SUCCESS) {
+            ttsReady = false
+            showTtsWarning()
+            return
+        }
+        val chineseResult = tts?.setLanguage(Locale.CHINA) ?: TextToSpeech.LANG_MISSING_DATA
+        ttsReady = chineseResult != TextToSpeech.LANG_MISSING_DATA &&
+            chineseResult != TextToSpeech.LANG_NOT_SUPPORTED
+        if (!ttsReady) {
+            val fallbackResult = tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.LANG_MISSING_DATA
+            ttsReady = fallbackResult != TextToSpeech.LANG_MISSING_DATA &&
+                fallbackResult != TextToSpeech.LANG_NOT_SUPPORTED
+        }
         if (ttsReady) {
-            tts?.language = Locale.CHINA
             tts?.setSpeechRate(1.05f)
+            pendingSpeech?.let { text ->
+                pendingSpeech = null
+                speak(text)
+            }
+        } else {
+            showTtsWarning()
         }
     }
 
     private fun speak(text: String) {
-        if (!ttsReady) return
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "field-capture-${System.currentTimeMillis()}")
+        if (!ttsReady) {
+            pendingSpeech = text
+            return
+        }
+        val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "field-capture-${System.currentTimeMillis()}")
+        if (result == TextToSpeech.ERROR) showTtsWarning()
+    }
+
+    private fun showTtsWarning() {
+        if (ttsWarningShown) return
+        ttsWarningShown = true
+        Toast.makeText(this, "系统语音引擎不可用，请检查文字转语音和媒体音量", Toast.LENGTH_LONG).show()
     }
 }
 
