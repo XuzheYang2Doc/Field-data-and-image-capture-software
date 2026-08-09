@@ -1,0 +1,17 @@
+.gradle/
+.gradle-home/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.tools/
+release-keystore/
+keystore.properties
+github-upload/
+captures/
+*.apk
+*.ap_
+*.aab
+*.jks
+*.keystore
