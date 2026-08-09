@@ -4,6 +4,8 @@
 
 当前版本：2.1.0
 
+点击此处进行下载 ：https://github.com/XuzheYang2Doc/Field-data-and-image-capture-software/releases/tag/v2.1.0
+
 ## 主要功能
 
 - 支持多个任务，任务之间的数据、图片和设置分开保存。
@@ -24,4 +26,5 @@
 3. 在任务首页点击继续采集或开始连拍。
 4. 按语音提示和地图状态逐个拍摄小区。
 5. 采集结束后导出任务包，或直接结束并分享。
+
 
