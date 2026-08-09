@@ -1,7 +1,10 @@
-package com.fieldcapture.app
+﻿package com.fieldcapture.app
 
+import android.content.ClipData
+import android.content.Intent
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -71,6 +74,7 @@ import com.fieldcapture.app.data.STATUS_SKIPPED
 import com.fieldcapture.app.data.STATUS_UNAVAILABLE
 import com.fieldcapture.app.data.TaskEntity
 import com.fieldcapture.app.data.stats
+import java.io.File
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -94,6 +98,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             FieldTheme {
                 val context = LocalContext.current
                 var pendingImportTaskId by remember { mutableStateOf<String?>(null) }
+                var pendingPackageFile by remember { mutableStateOf<File?>(null) }
                 val excelLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocument()
                 ) { uri ->
@@ -112,6 +117,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         Toast.makeText(context, "已取消导入", Toast.LENGTH_LONG).show()
                     }
                 }
+                val savePackageLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/zip")
+                ) { uri ->
+                    val pendingFile = pendingPackageFile
+                    pendingPackageFile = null
+                    if (uri != null && pendingFile != null) {
+                        try {
+                            context.contentResolver.openOutputStream(uri)?.use { output ->
+                                pendingFile.inputStream().use { input -> input.copyTo(output) }
+                            } ?: error("无法打开保存位置")
+                            Toast.makeText(context, "已保存任务包", Toast.LENGTH_LONG).show()
+                        } catch (error: Throwable) {
+                            Toast.makeText(context, "保存失败：${error.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                        }
+                    } else if (pendingFile != null) {
+                        Toast.makeText(context, "已取消导出", Toast.LENGTH_LONG).show()
+                    }
+                }
                 val cameraLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.TakePicture()
                 ) { success ->
@@ -123,6 +146,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         when (event) {
                             is UiEvent.Toast -> Toast.makeText(context, event.text, Toast.LENGTH_LONG).show()
                             is UiEvent.Speak -> speak(event.text)
+                            is UiEvent.SavePackage -> {
+                                pendingPackageFile = event.file
+                                savePackageLauncher.launch(event.suggestedName)
+                            }
+                            is UiEvent.SharePackage -> sharePackage(event.file, event.mime, event.title)
                         }
                     }
                 }
@@ -202,24 +230,65 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             return
         }
         ttsReady = configureChineseTts()
-        if (ttsReady) tts?.setSpeechRate(1.05f)
     }
 
     private fun speak(text: String) {
         if (ttsReady) {
             val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "field-capture-${System.currentTimeMillis()}")
             if (result != TextToSpeech.ERROR) return
+            ttsReady = false
         }
         if (!assetSpeechPlayer.speak(text)) showSpeechWarning()
     }
 
     private fun configureChineseTts(): Boolean {
-        val locales = listOf(Locale.CHINA, Locale.SIMPLIFIED_CHINESE, Locale.CHINESE)
-        return locales.any { locale ->
-            when (tts?.setLanguage(locale) ?: TextToSpeech.LANG_MISSING_DATA) {
-                TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED -> false
-                else -> true
+        val engine = tts ?: return false
+        val bestVoice = engine.voices
+            ?.asSequence()
+            ?.filter { voice ->
+                val tag = voice.locale.toLanguageTag().lowercase(Locale.ROOT)
+                tag.startsWith("zh")
             }
+            ?.sortedWith(
+                compareBy<Voice> { it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.latency }
+                    .thenBy { it.name }
+            )
+            ?.firstOrNull()
+
+        if (bestVoice != null && engine.setVoice(bestVoice) == TextToSpeech.SUCCESS) {
+            engine.setPitch(0.98f)
+            engine.setSpeechRate(1.18f)
+            return true
+        }
+
+        val locales = listOf(Locale.CHINA, Locale.SIMPLIFIED_CHINESE, Locale.CHINESE)
+        for (locale in locales) {
+            val languageState = engine.setLanguage(locale)
+            if (languageState != TextToSpeech.LANG_MISSING_DATA &&
+                languageState != TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                engine.setPitch(1.0f)
+                engine.setSpeechRate(1.18f)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun sharePackage(file: File, mime: String, title: String) {
+        try {
+            val uri = com.fieldcapture.app.io.ImageFileProvider.uriForFile(file, mime)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, title, uri)
+            }
+            startActivity(Intent.createChooser(intent, title))
+        } catch (error: Throwable) {
+            Toast.makeText(this, "分享失败：${error.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -276,9 +345,10 @@ private fun TaskCard(viewModel: MainViewModel, task: TaskEntity) {
             Text(task.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${stats.done}/${stats.total} 完成  ${stats.percent}% · ${task.routeMode.routeLabel()}", color = Muted)
             Text("快评 ${task.quickRatingEnabled.onOff()} · 连拍 ${task.continuousCaptureEnabled.onOff()} · 语音 ${task.voiceAnnounceEnabled.onOff()}", color = Muted, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { viewModel.navigate(Screen.TaskHome(task.id)) }) { Text("打开") }
-                Button(onClick = { viewModel.startCapture(task.id, false) }) { Text("继续拍摄") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { viewModel.navigate(Screen.TaskHome(task.id)) }, modifier = Modifier.weight(1f)) { Text("打开") }
+                OutlinedButton(onClick = { viewModel.duplicateTask(task.id) }, modifier = Modifier.weight(1f)) { Text("复制") }
+                Button(onClick = { viewModel.startCapture(task.id, false) }, modifier = Modifier.weight(1f)) { Text("继续拍摄") }
             }
         }
     }
@@ -297,7 +367,7 @@ private fun CreateTaskScreen(viewModel: MainViewModel, onPickExcel: (String) -> 
 
     PageScrollable {
         Text("新建任务", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("2.0 默认直接导入地图式 Excel，不需要整理成长表。", color = Muted)
+        Text("2.1 默认直接导入地图式 Excel，不需要整理成长表。", color = Muted)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(name, { name = it }, label = { Text("任务名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer(Modifier.height(10.dp))
@@ -307,7 +377,7 @@ private fun CreateTaskScreen(viewModel: MainViewModel, onPickExcel: (String) -> 
             quickRating = it
             if (it) continuous = false
         }
-        SettingSwitch("关闭快评时启用连拍", continuous) {
+        SettingSwitch("快评关闭时启用连拍", continuous) {
             continuous = it
             if (it) quickRating = false
         }
@@ -375,7 +445,9 @@ private fun TaskHomeScreen(viewModel: MainViewModel, taskId: String, onPickExcel
         PrimaryButton("开始连拍", Modifier.fillMaxWidth()) { viewModel.startCapture(taskId, true) }
         OutlinedButton(onClick = { viewModel.navigate(Screen.Map(taskId)) }, modifier = Modifier.fillMaxWidth()) { Text("小区地图") }
         OutlinedButton(onClick = onPickExcel, modifier = Modifier.fillMaxWidth()) { Text("重新导入 Excel 地图") }
-        OutlinedButton(onClick = { viewModel.exportTask(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("导出 CSV 记录") }
+        OutlinedButton(onClick = { viewModel.duplicateTask(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("复制任务") }
+        OutlinedButton(onClick = { viewModel.exportTaskPackage(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("导出任务包") }
+        Button(onClick = { viewModel.shareTaskPackage(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("结束并分享") }
         TextButton(onClick = { viewModel.navigate(Screen.TaskList) }) { Text("返回任务列表") }
     }
 }
@@ -454,7 +526,7 @@ private fun CaptureScreen(
         Text("${stats.done}/${stats.total} 完成  ${stats.percent}%", color = Muted)
         Spacer(Modifier.height(12.dp))
         Text(currentPlot.displayName, modifier = Modifier.fillMaxWidth(), fontSize = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Text("第 ${currentPlot.rowIndex} 行，第 ${currentPlot.columnIndex} 列", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Muted)
+        Text("第${currentPlot.rowIndex}行，第${currentPlot.columnIndex}列", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Muted)
         currentPlot.plotAlias?.let {
             Text("别名：$it", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Muted)
         }
@@ -472,7 +544,7 @@ private fun CaptureScreen(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = { viewModel.skipPlot(currentTask, currentPlot) }, modifier = Modifier.weight(1f)) { Text("跳过") }
-            OutlinedButton(onClick = { viewModel.startCapture(taskId, false) }, modifier = Modifier.weight(1f)) { Text("下一个") }
+            OutlinedButton(onClick = { viewModel.startCapture(taskId, false) }, modifier = Modifier.weight(1f)) { Text("下一张") }
             OutlinedButton(onClick = { viewModel.navigate(Screen.Map(taskId)) }, modifier = Modifier.weight(1f)) { Text("地图") }
         }
         TextButton(onClick = { viewModel.navigate(Screen.TaskHome(taskId)) }) { Text("任务首页") }
@@ -507,7 +579,7 @@ private fun RatingScreen(viewModel: MainViewModel, taskId: String, plotId: Strin
         }
         Spacer(Modifier.height(14.dp))
         OutlinedButton(onClick = { viewModel.navigate(Screen.Capture(taskId, plotId, false)) }, modifier = Modifier.fillMaxWidth()) { Text("再拍一张") }
-        OutlinedButton(onClick = { viewModel.rateAndAdvance(currentTask, currentPlot, null) }, modifier = Modifier.fillMaxWidth()) { Text("不评，进入下一个") }
+        OutlinedButton(onClick = { viewModel.rateAndAdvance(currentTask, currentPlot, null) }, modifier = Modifier.fillMaxWidth()) { Text("不评，进入下一张") }
     }
 }
 

@@ -188,6 +188,9 @@ abstract class FieldDao {
     @Query("SELECT COUNT(*) FROM photos WHERE plotId = :plotId")
     abstract suspend fun photoCount(plotId: String): Int
 
+    @Query("SELECT * FROM photos WHERE taskId = :taskId ORDER BY capturedAt ASC")
+    abstract suspend fun photosForTask(taskId: String): List<PhotoEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertPhoto(photo: PhotoEntity)
 

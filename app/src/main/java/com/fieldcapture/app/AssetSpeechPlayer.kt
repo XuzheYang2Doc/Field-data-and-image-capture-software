@@ -170,10 +170,10 @@ class AssetSpeechPlayer(context: Context) {
 
     companion object {
         private const val MAX_LOAD_RETRY = 20
-        private const val LOAD_RETRY_DELAY_MS = 50L
-        private const val TOKEN_GAP_MS = 45L
+        private const val LOAD_RETRY_DELAY_MS = 35L
+        private const val TOKEN_GAP_MS = 18L
         private const val SHORT_SKIP_DELAY_MS = 90L
-        private const val DEFAULT_TOKEN_DURATION_MS = 520L
+        private const val DEFAULT_TOKEN_DURATION_MS = 420L
         private const val WAV_HEADER_BYTES = 44
         private const val BYTE_RATE_OFFSET = 28
         private const val DATA_SIZE_OFFSET = 40

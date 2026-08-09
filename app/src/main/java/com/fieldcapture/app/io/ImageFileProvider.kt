@@ -7,6 +7,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import com.fieldcapture.app.BuildConfig
 import java.io.File
 import java.io.FileNotFoundException
@@ -15,7 +16,20 @@ import java.io.IOException
 class ImageFileProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
-    override fun getType(uri: Uri): String = "image/jpeg"
+    override fun getType(uri: Uri): String {
+        val explicitMime = uri.getQueryParameter("mime").orEmpty()
+        if (explicitMime.isNotBlank()) return explicitMime
+        val extension = resolveFile(uri).extension.lowercase()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: when (extension) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "csv" -> "text/csv"
+            "zip" -> "application/zip"
+            else -> "application/octet-stream"
+        }
+    }
 
     override fun query(
         uri: Uri,
@@ -76,12 +90,13 @@ class ImageFileProvider : ContentProvider() {
     }
 
     companion object {
-        fun uriForFile(file: File): Uri {
+        fun uriForFile(file: File, mime: String? = null): Uri {
             return Uri.Builder()
                 .scheme("content")
                 .authority(BuildConfig.APPLICATION_ID + ".files")
                 .appendPath("capture")
                 .appendQueryParameter("path", file.absolutePath)
+                .apply { if (!mime.isNullOrBlank()) appendQueryParameter("mime", mime) }
                 .build()
         }
     }

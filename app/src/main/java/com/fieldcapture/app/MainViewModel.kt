@@ -1,4 +1,4 @@
-package com.fieldcapture.app
+﻿package com.fieldcapture.app
 
 import android.app.Application
 import android.net.Uri
@@ -13,9 +13,11 @@ import com.fieldcapture.app.data.ROUTE_COLUMN
 import com.fieldcapture.app.data.ROUTE_SNAKE
 import com.fieldcapture.app.data.STATUS_COMPLETED
 import com.fieldcapture.app.data.STATUS_PHOTOGRAPHED
+import com.fieldcapture.app.data.STATUS_PENDING
 import com.fieldcapture.app.data.STATUS_SKIPPED
 import com.fieldcapture.app.data.STATUS_UNAVAILABLE
 import com.fieldcapture.app.data.TaskEntity
+import com.fieldcapture.app.data.stats
 import com.fieldcapture.app.io.ImageFileProvider
 import com.fieldcapture.app.io.XlsxMapImporter
 import com.fieldcapture.app.io.createPhotoFile
@@ -28,6 +30,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.room.withTransaction
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
@@ -36,6 +41,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 sealed interface Screen {
     data object TaskList : Screen
@@ -49,6 +56,8 @@ sealed interface Screen {
 sealed interface UiEvent {
     data class Toast(val text: String) : UiEvent
     data class Speak(val text: String) : UiEvent
+    data class SavePackage(val file: File, val suggestedName: String) : UiEvent
+    data class SharePackage(val file: File, val mime: String, val title: String) : UiEvent
 }
 
 data class CaptureRequest(
@@ -59,7 +68,8 @@ data class CaptureRequest(
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val dao = FieldDatabase.get(application).dao()
+    private val database = FieldDatabase.get(application)
+    private val dao = database.dao()
     private val eventsChannel = Channel<UiEvent>(Channel.BUFFERED)
     val events = eventsChannel.receiveAsFlow()
 
@@ -119,6 +129,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun duplicateTask(taskId: String) {
+        viewModelScope.launch {
+            try {
+                val sourceTask = dao.getTask(taskId) ?: error("任务不存在")
+                val sourcePlots = dao.getPlots(taskId)
+                val now = nowText()
+                val copyTaskId = UUID.randomUUID().toString()
+                val copyTask = sourceTask.copy(
+                    id = copyTaskId,
+                    name = nextCopyName(sourceTask.name),
+                    createdAt = now,
+                    updatedAt = now
+                )
+                val copyPlots = sourcePlots.map { plot ->
+                    plot.copy(
+                        id = UUID.randomUUID().toString(),
+                        taskId = copyTaskId,
+                        status = if (plot.status == STATUS_UNAVAILABLE) STATUS_UNAVAILABLE else STATUS_PENDING,
+                        rating = null,
+                        note = null
+                    )
+                }
+                database.withTransaction {
+                    dao.upsertTask(copyTask)
+                    dao.insertPlots(copyPlots)
+                }
+                screen = Screen.TaskHome(copyTaskId)
+                eventsChannel.send(UiEvent.Toast("任务已复制"))
+            } catch (error: Throwable) {
+                eventsChannel.send(UiEvent.Toast("复制失败：${error.message ?: "未知错误"}"))
+            }
+        }
+    }
+
     fun updateTaskSettings(
         task: TaskEntity,
         quickRating: Boolean,
@@ -160,7 +204,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val message = buildString {
                     append("导入 ${result.stats.totalCells} 个位置")
                     if (result.stats.unavailableCount > 0) append("，缺失 ${result.stats.unavailableCount}")
-                    if (result.stats.duplicateNames.isNotEmpty()) append("，重复名 ${result.stats.duplicateNames.size} 类")
+                    if (result.stats.duplicateNames.isNotEmpty()) append("，重复名 ${result.stats.duplicateNames.size} 个")
                 }
                 eventsChannel.send(UiEvent.Toast(message))
                 screen = Screen.TaskHome(taskId)
@@ -278,33 +322,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportTask(taskId: String) {
+    fun exportTaskPackage(taskId: String) {
         viewModelScope.launch {
+            busyText = "正在打包任务数据"
             try {
                 val task = dao.getTask(taskId) ?: error("任务不存在")
                 val plots = dao.getPlots(taskId)
-                val exportDir = withContext(Dispatchers.IO) {
-                    val root = File(getApplication<Application>().getExternalFilesDir(null), "exports")
-                    val dirName = "${task.name.safeFileName()}_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.CHINA).format(Date())}"
-                    val dir = File(root, dirName)
-                    check(dir.exists() || dir.mkdirs()) { "无法创建导出目录" }
-                    writeRecordsCsv(task, plots, File(dir, "records.csv"))
-                    writeMapCsv(task, plots, File(dir, "map_status.csv"))
-                    dir
-                }
-                eventsChannel.send(UiEvent.Toast("已导出：${exportDir.absolutePath}"))
+                val archive = buildTaskPackage(task, plots)
+                eventsChannel.send(UiEvent.SavePackage(archive, taskPackageName(task)))
             } catch (error: Throwable) {
                 eventsChannel.send(UiEvent.Toast("导出失败：${error.message ?: "未知错误"}"))
+            } finally {
+                busyText = null
             }
         }
     }
 
-    private suspend fun writeRecordsCsv(task: TaskEntity, plots: List<PlotEntity>, file: File) {
+    fun shareTaskPackage(taskId: String) {
+        viewModelScope.launch {
+            busyText = "正在打包任务数据"
+            try {
+                val task = dao.getTask(taskId) ?: error("任务不存在")
+                val plots = dao.getPlots(taskId)
+                val archive = buildTaskPackage(task, plots)
+                eventsChannel.send(
+                    UiEvent.SharePackage(
+                        file = archive,
+                        mime = "application/zip",
+                        title = "${task.name} 任务包"
+                    )
+                )
+            } catch (error: Throwable) {
+                eventsChannel.send(UiEvent.Toast("打包失败：${error.message ?: "未知错误"}"))
+            } finally {
+                busyText = null
+            }
+        }
+    }
+
+    private suspend fun buildTaskPackage(task: TaskEntity, plots: List<PlotEntity>): File {
+        return withContext(Dispatchers.IO) {
+            val context = getApplication<Application>()
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.CHINA).format(Date())
+            val staging = File(context.cacheDir, "task_package_${task.id}_$stamp")
+            val zipRoot = File(context.cacheDir, "task_packages")
+            check(staging.exists() || staging.mkdirs()) { "无法创建临时目录" }
+            check(zipRoot.exists() || zipRoot.mkdirs()) { "无法创建导出目录" }
+
+            val photos = dao.photosForTask(task.id)
+            val recordsFile = File(staging, "records.csv")
+            val mapFile = File(staging, "map_status.csv")
+            val infoFile = File(staging, "task_info.txt")
+            val photosFile = File(staging, "photos.csv")
+
+            writeRecordsCsv(task, plots, photos, recordsFile)
+            writeMapCsv(task, plots, mapFile)
+            writeTaskInfo(task, plots, photos, infoFile)
+            writePhotosCsv(photos, photosFile)
+
+            val archive = File(zipRoot, "${task.name.safeFileName()}_${stamp}_task.zip")
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(archive))).use { zip ->
+                addZipFile(zip, recordsFile, "records.csv")
+                addZipFile(zip, mapFile, "map_status.csv")
+                addZipFile(zip, infoFile, "task_info.txt")
+                addZipFile(zip, photosFile, "photos.csv")
+                for (photo in photos) {
+                    val source = File(photo.originalPath)
+                    if (source.exists() && source.isFile) {
+                        addZipFile(zip, source, "photos/${source.name}")
+                    }
+                }
+            }
+            staging.deleteRecursively()
+            archive
+        }
+    }
+
+    private suspend fun writeRecordsCsv(
+        task: TaskEntity,
+        plots: List<PlotEntity>,
+        photos: List<com.fieldcapture.app.data.PhotoEntity>,
+        file: File
+    ) {
+        val photosByPlot = photos.groupBy { it.plotId }
         OutputStreamWriter(FileOutputStream(file), StandardCharsets.UTF_8).use { writer ->
             writer.write('\uFEFF'.code)
             writer.write("task_name,plot_id,plot_name,plot_alias,row,column,excel_row,excel_column,status,photo_count,photo_files,rating_field,rating\n")
             for (plot in plots) {
-                val photos = dao.photosForPlot(plot.id)
+                val plotPhotos = photosByPlot[plot.id].orEmpty()
                 writer.write(
                     listOf(
                         task.name,
@@ -316,8 +421,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         plot.excelRow.toString(),
                         plot.excelColumn.toString(),
                         plot.status,
-                        photos.size.toString(),
-                        photos.joinToString(";") { it.filename },
+                        plotPhotos.size.toString(),
+                        plotPhotos.joinToString(";") { it.filename },
                         task.ratingFieldName,
                         plot.rating.orEmpty()
                     ).joinToString(",") { it.csv() } + "\n"
@@ -342,6 +447,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    private fun writeTaskInfo(task: TaskEntity, plots: List<PlotEntity>, photos: List<com.fieldcapture.app.data.PhotoEntity>, file: File) {
+        val stats = plots.stats()
+        OutputStreamWriter(FileOutputStream(file), StandardCharsets.UTF_8).use { writer ->
+            writer.write("task_name=${task.name.cleanInfoValue()}\n")
+            writer.write("created_at=${task.createdAt.cleanInfoValue()}\n")
+            writer.write("updated_at=${task.updatedAt.cleanInfoValue()}\n")
+            writer.write("route_mode=${task.routeMode}\n")
+            writer.write("quick_rating_enabled=${task.quickRatingEnabled}\n")
+            writer.write("continuous_capture_enabled=${task.continuousCaptureEnabled}\n")
+            writer.write("voice_announce_enabled=${task.voiceAnnounceEnabled}\n")
+            writer.write("rating_field_name=${task.ratingFieldName.cleanInfoValue()}\n")
+            writer.write("rating_options=${task.ratingOptions.cleanInfoValue()}\n")
+            writer.write("map_rows=${task.mapRows}\n")
+            writer.write("map_columns=${task.mapColumns}\n")
+            writer.write("plot_count=${stats.total}\n")
+            writer.write("completed_count=${stats.completed}\n")
+            writer.write("photographed_count=${stats.photographed}\n")
+            writer.write("skipped_count=${stats.skipped}\n")
+            writer.write("unavailable_count=${stats.unavailable}\n")
+            writer.write("photo_count=${photos.size}\n")
+        }
+    }
+
+    private fun writePhotosCsv(photos: List<com.fieldcapture.app.data.PhotoEntity>, file: File) {
+        OutputStreamWriter(FileOutputStream(file), StandardCharsets.UTF_8).use { writer ->
+            writer.write('\uFEFF'.code)
+            writer.write("plot_id,filename,captured_at,file_size,is_primary,original_path\n")
+            for (photo in photos) {
+                writer.write(
+                    listOf(
+                        photo.plotId,
+                        photo.filename,
+                        photo.capturedAt,
+                        photo.fileSize.toString(),
+                        photo.isPrimary.toString(),
+                        photo.originalPath
+                    ).joinToString(",") { it.csv() } + "\n"
+                )
+            }
+        }
+    }
+
+    private fun addZipFile(zip: ZipOutputStream, source: File, entryName: String) {
+        zip.putNextEntry(ZipEntry(entryName))
+        BufferedInputStream(source.inputStream()).use { input ->
+            input.copyTo(zip)
+        }
+        zip.closeEntry()
+    }
 }
 
 fun PlotEntity.speechName(): String = if (!plotAlias.isNullOrBlank()) "$plotId，$plotAlias" else displayName
@@ -355,3 +510,20 @@ fun String.label(): String = when (this) {
 }
 
 fun String.csv(): String = "\"" + replace("\"", "\"\"") + "\""
+
+private fun nextCopyName(base: String): String {
+    val value = base.trim().ifBlank { "任务" }
+    return if (value.endsWith("复制")) "$value 2" else "$value 复制"
+}
+
+private fun taskPackageName(task: TaskEntity): String {
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.CHINA).format(Date())
+    return "${task.name.safeFileName()}_${stamp}_task.zip"
+}
+
+private fun String.cleanInfoValue(): String {
+    return trim()
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("=", "：")
+}
