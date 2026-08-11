@@ -14,6 +14,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 const val STATUS_PENDING = "pending"
@@ -37,6 +39,7 @@ data class TaskEntity(
     val voiceAnnounceEnabled: Boolean = true,
     val ratingFieldName: String = "病害等级",
     val ratingOptions: String = "0,1,2,3,4,5",
+    val phenotypeConfig: String = "",
     val mapRows: Int = 0,
     val mapColumns: Int = 0
 )
@@ -62,7 +65,8 @@ data class PlotEntity(
     val sortOrder: Int,
     val status: String = STATUS_PENDING,
     val rating: String? = null,
-    val note: String? = null
+    val note: String? = null,
+    val phenotypeData: String = ""
 ) {
     val displayName: String
         get() = plotName.ifBlank { plotId }
@@ -182,6 +186,9 @@ abstract class FieldDao {
     @Query("UPDATE plots SET status = :status, rating = :rating WHERE id = :plotId")
     abstract suspend fun updatePlotRating(plotId: String, rating: String?, status: String)
 
+    @Query("UPDATE plots SET status = :status, rating = :rating, phenotypeData = :phenotypeData WHERE id = :plotId")
+    abstract suspend fun updatePlotAssessment(plotId: String, rating: String?, phenotypeData: String, status: String)
+
     @Query("SELECT * FROM photos WHERE plotId = :plotId ORDER BY capturedAt ASC")
     abstract suspend fun photosForPlot(plotId: String): List<PhotoEntity>
 
@@ -207,7 +214,7 @@ abstract class FieldDao {
 
 @Database(
     entities = [TaskEntity::class, PlotEntity::class, PhotoEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class FieldDatabase : RoomDatabase() {
@@ -222,8 +229,15 @@ abstract class FieldDatabase : RoomDatabase() {
                     context.applicationContext,
                     FieldDatabase::class.java,
                     "field_capture_v2.db"
-                ).fallbackToDestructiveMigration().build().also { instance = it }
+                ).addMigrations(MIGRATION_2_3).fallbackToDestructiveMigration().build().also { instance = it }
             }
         }
+    }
+}
+
+private val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN phenotypeConfig TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE plots ADD COLUMN phenotypeData TEXT NOT NULL DEFAULT ''")
     }
 }

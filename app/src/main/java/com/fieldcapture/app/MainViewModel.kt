@@ -11,11 +11,20 @@ import com.fieldcapture.app.data.FieldDatabase
 import com.fieldcapture.app.data.PlotEntity
 import com.fieldcapture.app.data.ROUTE_COLUMN
 import com.fieldcapture.app.data.ROUTE_SNAKE
+import com.fieldcapture.app.data.PhenotypeSpec
 import com.fieldcapture.app.data.STATUS_COMPLETED
 import com.fieldcapture.app.data.STATUS_PHOTOGRAPHED
 import com.fieldcapture.app.data.STATUS_PENDING
 import com.fieldcapture.app.data.STATUS_SKIPPED
 import com.fieldcapture.app.data.STATUS_UNAVAILABLE
+import com.fieldcapture.app.data.hasImageCapture
+import com.fieldcapture.app.data.phenotypeSpecs
+import com.fieldcapture.app.data.toPhenotypeJson
+import com.fieldcapture.app.data.phenotypeValues
+import com.fieldcapture.app.data.withPhenotypeSpecs
+import com.fieldcapture.app.data.primaryPhenotypeSpec
+import com.fieldcapture.app.data.quickPhenotypeSpecs
+import com.fieldcapture.app.data.phenotypeSummary
 import com.fieldcapture.app.data.TaskEntity
 import com.fieldcapture.app.data.stats
 import com.fieldcapture.app.io.ImageFileProvider
@@ -50,14 +59,25 @@ sealed interface Screen {
     data class TaskHome(val taskId: String) : Screen
     data class Map(val taskId: String) : Screen
     data class Capture(val taskId: String, val plotId: String, val autoLaunch: Boolean = false) : Screen
-    data class Rating(val taskId: String, val plotId: String) : Screen
+    data class Rating(val taskId: String, val plotId: String, val fromCapture: Boolean = false) : Screen
 }
 
 sealed interface UiEvent {
     data class Toast(val text: String) : UiEvent
     data class Speak(val text: String) : UiEvent
     data class SavePackage(val file: File, val suggestedName: String) : UiEvent
-    data class SharePackage(val file: File, val mime: String, val title: String) : UiEvent
+    data class SharePackage(
+        val file: File,
+        val mime: String,
+        val title: String,
+        val target: ShareTarget? = null
+    ) : UiEvent
+}
+
+enum class ShareTarget(val label: String, val packageCandidates: List<String>) {
+    QQ("QQ", listOf("com.tencent.mobileqq")),
+    WECHAT("微信", listOf("com.tencent.mm")),
+    QUARK("夸克网盘", listOf("com.quark.browser", "com.quark.browser.pad", "com.ucpro", "com.ucpro.pad"))
 }
 
 data class CaptureRequest(
@@ -101,11 +121,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun createTask(
         name: String,
         routeMode: String,
-        quickRating: Boolean,
         continuousCapture: Boolean,
         voiceAnnounce: Boolean,
-        ratingFieldName: String,
-        ratingOptions: String,
+        phenotypeSpecs: List<PhenotypeSpec>,
         onCreated: (String) -> Unit
     ) {
         val taskId = UUID.randomUUID().toString()
@@ -116,12 +134,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             createdAt = now,
             updatedAt = now,
             routeMode = routeMode,
-            quickRatingEnabled = quickRating,
             continuousCaptureEnabled = continuousCapture,
-            voiceAnnounceEnabled = voiceAnnounce,
-            ratingFieldName = ratingFieldName.ifBlank { "病害等级" },
-            ratingOptions = ratingOptions.ifBlank { "0,1,2,3,4,5" }
-        )
+            voiceAnnounceEnabled = voiceAnnounce
+        ).withPhenotypeSpecs(phenotypeSpecs)
         viewModelScope.launch {
             dao.upsertTask(task)
             screen = Screen.TaskHome(taskId)
@@ -148,7 +163,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         taskId = copyTaskId,
                         status = if (plot.status == STATUS_UNAVAILABLE) STATUS_UNAVAILABLE else STATUS_PENDING,
                         rating = null,
-                        note = null
+                        note = null,
+                        phenotypeData = ""
                     )
                 }
                 database.withTransaction {
@@ -165,23 +181,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateTaskSettings(
         task: TaskEntity,
-        quickRating: Boolean,
         continuousCapture: Boolean,
         voiceAnnounce: Boolean,
         routeMode: String
     ) {
         viewModelScope.launch {
-            val fixedContinuous = continuousCapture && !quickRating
             dao.updateTask(
                 task.copy(
-                    quickRatingEnabled = quickRating,
-                    continuousCaptureEnabled = fixedContinuous,
+                    continuousCaptureEnabled = continuousCapture,
                     voiceAnnounceEnabled = voiceAnnounce,
                     routeMode = routeMode,
                     updatedAt = nowText()
                 )
             )
             eventsChannel.send(UiEvent.Toast("设置已保存"))
+        }
+    }
+
+    fun saveTaskPhenotypes(task: TaskEntity, specs: List<PhenotypeSpec>) {
+        viewModelScope.launch {
+            val normalized = com.fieldcapture.app.data.normalizePhenotypeSpecs(specs)
+            dao.updateTask(
+                task.withPhenotypeSpecs(normalized).copy(
+                    id = task.id,
+                    createdAt = task.createdAt,
+                    updatedAt = nowText()
+                )
+            )
+            eventsChannel.send(UiEvent.Toast("表型配置已保存"))
         }
     }
 
@@ -209,7 +236,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 eventsChannel.send(UiEvent.Toast(message))
                 screen = Screen.TaskHome(taskId)
             } catch (error: Throwable) {
-                eventsChannel.send(UiEvent.Toast("导入失败：${error.message ?: "未知错误"}"))
+                val detail = error.message?.takeIf(String::isNotBlank) ?: error.javaClass.simpleName
+                eventsChannel.send(UiEvent.Toast("导入失败：$detail"))
                 screen = Screen.TaskHome(taskId)
             } finally {
                 busyText = null
@@ -226,8 +254,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (task.voiceAnnounceEnabled) eventsChannel.send(UiEvent.Speak("已完成全部小区"))
                 return@launch
             }
-            continuousSession = asContinuous && task.continuousCaptureEnabled && !task.quickRatingEnabled
-            screen = Screen.Capture(taskId, plot.id, continuousSession)
+            continuousSession = asContinuous && task.continuousCaptureEnabled
+            screen = routeForTask(task, plot, continuousSession)
+        }
+    }
+
+    fun openPlot(taskId: String, plotId: String, autoLaunch: Boolean = false) {
+        viewModelScope.launch {
+            val task = dao.getTask(taskId) ?: return@launch
+            val plot = dao.getPlot(plotId) ?: return@launch
+            continuousSession = false
+            screen = routeForTask(task, plot, autoLaunch)
         }
     }
 
@@ -272,21 +309,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val existing = dao.photoCount(plot.id)
             dao.insertPhoto(photoEntity(task, plot, file, existing == 0))
-            if (task.quickRatingEnabled) {
-                dao.updatePlotStatus(plot.id, STATUS_PHOTOGRAPHED)
-                continuousSession = false
-                screen = Screen.Rating(task.id, plot.id)
-            } else {
-                dao.updatePlotStatus(plot.id, STATUS_COMPLETED)
-                advance(task, plot, continuousSession)
-            }
+            dao.updatePlotStatus(plot.id, STATUS_PHOTOGRAPHED)
+            screen = Screen.Rating(task.id, plot.id, true)
         }
     }
 
-    fun rateAndAdvance(task: TaskEntity, plot: PlotEntity, rating: String?) {
+    fun saveAssessment(task: TaskEntity, plot: PlotEntity, values: Map<String, String>) {
         viewModelScope.launch {
-            dao.updatePlotRating(plot.id, rating, STATUS_COMPLETED)
-            advance(task, plot, false)
+            val specs = task.phenotypeSpecs()
+            val primary = specs.firstOrNull { it.quickEntry } ?: specs.firstOrNull()
+            val primaryValue = primary?.let { values[it.id].orEmpty().trim().takeIf(String::isNotBlank) }
+            dao.updatePlotAssessment(plot.id, primaryValue, values.toPhenotypeJson(), STATUS_COMPLETED)
+            advance(task, plot, continuousSession)
         }
     }
 
@@ -312,8 +346,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             screen = Screen.TaskHome(task.id)
             return
         }
-        continuousSession = keepContinuous && task.continuousCaptureEnabled && !task.quickRatingEnabled
-        screen = Screen.Capture(task.id, next.id, continuousSession)
+        continuousSession = keepContinuous && task.continuousCaptureEnabled
+        screen = routeForTask(task, next, continuousSession)
+    }
+
+    private fun routeForTask(task: TaskEntity, plot: PlotEntity, autoLaunch: Boolean): Screen {
+        return if (task.hasImageCapture()) {
+            Screen.Capture(task.id, plot.id, autoLaunch)
+        } else {
+            Screen.Rating(task.id, plot.id, false)
+        }
     }
 
     fun announceNext(task: TaskEntity, plot: PlotEntity) {
@@ -338,7 +380,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun shareTaskPackage(taskId: String) {
+    fun shareTaskPackage(taskId: String, target: ShareTarget? = null) {
         viewModelScope.launch {
             busyText = "正在打包任务数据"
             try {
@@ -349,7 +391,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     UiEvent.SharePackage(
                         file = archive,
                         mime = "application/zip",
-                        title = "${task.name} 任务包"
+                        title = "${task.name} 任务包",
+                        target = target
                     )
                 )
             } catch (error: Throwable) {
@@ -370,15 +413,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             check(zipRoot.exists() || zipRoot.mkdirs()) { "无法创建导出目录" }
 
             val photos = dao.photosForTask(task.id)
+            val specs = task.phenotypeSpecs()
             val recordsFile = File(staging, "records.csv")
             val mapFile = File(staging, "map_status.csv")
             val infoFile = File(staging, "task_info.txt")
             val photosFile = File(staging, "photos.csv")
+            val phenotypesFile = File(staging, "phenotypes.csv")
+            val measurementsFile = File(staging, "measurements.csv")
 
-            writeRecordsCsv(task, plots, photos, recordsFile)
+            writeRecordsCsv(task, plots, photos, specs, recordsFile)
             writeMapCsv(task, plots, mapFile)
-            writeTaskInfo(task, plots, photos, infoFile)
+            writeTaskInfo(task, plots, photos, specs, infoFile)
             writePhotosCsv(photos, photosFile)
+            writePhenotypesCsv(specs, phenotypesFile)
+            writeMeasurementsCsv(plots, specs, measurementsFile)
 
             val archive = File(zipRoot, "${task.name.safeFileName()}_${stamp}_task.zip")
             ZipOutputStream(BufferedOutputStream(FileOutputStream(archive))).use { zip ->
@@ -386,6 +434,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 addZipFile(zip, mapFile, "map_status.csv")
                 addZipFile(zip, infoFile, "task_info.txt")
                 addZipFile(zip, photosFile, "photos.csv")
+                addZipFile(zip, phenotypesFile, "phenotypes.csv")
+                addZipFile(zip, measurementsFile, "measurements.csv")
                 for (photo in photos) {
                     val source = File(photo.originalPath)
                     if (source.exists() && source.isFile) {
@@ -402,14 +452,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         task: TaskEntity,
         plots: List<PlotEntity>,
         photos: List<com.fieldcapture.app.data.PhotoEntity>,
+        specs: List<PhenotypeSpec>,
         file: File
     ) {
         val photosByPlot = photos.groupBy { it.plotId }
         OutputStreamWriter(FileOutputStream(file), StandardCharsets.UTF_8).use { writer ->
             writer.write('\uFEFF'.code)
-            writer.write("task_name,plot_id,plot_name,plot_alias,row,column,excel_row,excel_column,status,photo_count,photo_files,rating_field,rating\n")
+            writer.write("task_name,plot_id,plot_name,plot_alias,row,column,excel_row,excel_column,status,photo_count,photo_files,primary_field,primary_value,phenotype_summary\n")
             for (plot in plots) {
                 val plotPhotos = photosByPlot[plot.id].orEmpty()
+                val primary = task.primaryPhenotypeSpec()
                 writer.write(
                     listOf(
                         task.name,
@@ -423,8 +475,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         plot.status,
                         plotPhotos.size.toString(),
                         plotPhotos.joinToString(";") { it.filename },
-                        task.ratingFieldName,
-                        plot.rating.orEmpty()
+                        primary?.displayLabel().orEmpty(),
+                        plot.rating.orEmpty(),
+                        plot.phenotypeSummary(specs)
                     ).joinToString(",") { it.csv() } + "\n"
                 )
             }
@@ -448,7 +501,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun writeTaskInfo(task: TaskEntity, plots: List<PlotEntity>, photos: List<com.fieldcapture.app.data.PhotoEntity>, file: File) {
+    private fun writeTaskInfo(
+        task: TaskEntity,
+        plots: List<PlotEntity>,
+        photos: List<com.fieldcapture.app.data.PhotoEntity>,
+        specs: List<PhenotypeSpec>,
+        file: File
+    ) {
         val stats = plots.stats()
         OutputStreamWriter(FileOutputStream(file), StandardCharsets.UTF_8).use { writer ->
             writer.write("task_name=${task.name.cleanInfoValue()}\n")
@@ -460,6 +519,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             writer.write("voice_announce_enabled=${task.voiceAnnounceEnabled}\n")
             writer.write("rating_field_name=${task.ratingFieldName.cleanInfoValue()}\n")
             writer.write("rating_options=${task.ratingOptions.cleanInfoValue()}\n")
+            writer.write("phenotype_count=${specs.size}\n")
+            writer.write("quick_phenotype_count=${specs.count { it.quickEntry }}\n")
+            writer.write("capture_phenotype_count=${specs.count { it.captureImage }}\n")
+            writer.write("phenotype_config=${task.phenotypeConfig.cleanInfoValue()}\n")
             writer.write("map_rows=${task.mapRows}\n")
             writer.write("map_columns=${task.mapColumns}\n")
             writer.write("plot_count=${stats.total}\n")
@@ -468,6 +531,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             writer.write("skipped_count=${stats.skipped}\n")
             writer.write("unavailable_count=${stats.unavailable}\n")
             writer.write("photo_count=${photos.size}\n")
+        }
+    }
+
+    private fun writePhenotypesCsv(specs: List<PhenotypeSpec>, file: File) {
+        OutputStreamWriter(FileOutputStream(file), StandardCharsets.UTF_8).use { writer ->
+            writer.write('\uFEFF'.code)
+            writer.write("field_id,category,field_name,unit,quick_entry,capture_image,options\n")
+            for (spec in specs) {
+                writer.write(
+                    listOf(
+                        spec.id,
+                        spec.category,
+                        spec.name,
+                        spec.unit,
+                        spec.quickEntry.toString(),
+                        spec.captureImage.toString(),
+                        spec.options
+                    ).joinToString(",") { it.csv() } + "\n"
+                )
+            }
+        }
+    }
+
+    private fun writeMeasurementsCsv(
+        plots: List<PlotEntity>,
+        specs: List<PhenotypeSpec>,
+        file: File
+    ) {
+        OutputStreamWriter(FileOutputStream(file), StandardCharsets.UTF_8).use { writer ->
+            writer.write('\uFEFF'.code)
+            writer.write("plot_id,plot_name,field_id,category,field_name,unit,quick_entry,capture_image,value\n")
+            for (plot in plots) {
+                val values = plot.phenotypeValues()
+                for (spec in specs) {
+                    writer.write(
+                        listOf(
+                            plot.plotId,
+                            plot.plotName,
+                            spec.id,
+                            spec.category,
+                            spec.name,
+                            spec.unit,
+                            spec.quickEntry.toString(),
+                            spec.captureImage.toString(),
+                            values[spec.id].orEmpty()
+                        ).joinToString(",") { it.csv() } + "\n"
+                    )
+                }
+            }
         }
     }
 

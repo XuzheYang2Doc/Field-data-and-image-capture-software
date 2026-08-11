@@ -76,7 +76,12 @@ class ImageFileProvider : ContentProvider() {
         val context = context ?: throw FileNotFoundException("Missing context")
         return try {
             val target = File(rawPath).canonicalFile
-            val roots = listOfNotNull(context.filesDir, context.getExternalFilesDir(null)).map { it.canonicalFile }
+            val roots = listOfNotNull(
+                context.filesDir,
+                context.cacheDir,
+                context.getExternalFilesDir(null),
+                context.externalCacheDir
+            ).map { it.canonicalFile }
             if (roots.any { target.isInside(it) }) target else throw FileNotFoundException("Image path is outside app storage")
         } catch (error: IOException) {
             throw FileNotFoundException("Invalid image path")

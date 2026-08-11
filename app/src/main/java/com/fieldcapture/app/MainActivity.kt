@@ -1,5 +1,6 @@
 ﻿package com.fieldcapture.app
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.os.Bundle
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fieldcapture.app.data.PlotEntity
+import com.fieldcapture.app.data.PhenotypeSpec
 import com.fieldcapture.app.data.ROUTE_COLUMN
 import com.fieldcapture.app.data.ROUTE_SNAKE
 import com.fieldcapture.app.data.STATUS_COMPLETED
@@ -73,6 +75,11 @@ import com.fieldcapture.app.data.STATUS_PHOTOGRAPHED
 import com.fieldcapture.app.data.STATUS_SKIPPED
 import com.fieldcapture.app.data.STATUS_UNAVAILABLE
 import com.fieldcapture.app.data.TaskEntity
+import com.fieldcapture.app.data.defaultPhenotypeSpecs
+import com.fieldcapture.app.data.phenotypeSpecs
+import com.fieldcapture.app.data.phenotypeSummary
+import com.fieldcapture.app.data.phenotypeValues
+import com.fieldcapture.app.data.hasImageCapture
 import com.fieldcapture.app.data.stats
 import java.io.File
 import kotlinx.coroutines.delay
@@ -150,7 +157,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 pendingPackageFile = event.file
                                 savePackageLauncher.launch(event.suggestedName)
                             }
-                            is UiEvent.SharePackage -> sharePackage(event.file, event.mime, event.title)
+                            is UiEvent.SharePackage -> sharePackage(event.file, event.mime, event.title, event.target)
                         }
                     }
                 }
@@ -161,7 +168,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         is Screen.TaskHome -> viewModel.navigate(Screen.TaskList)
                         is Screen.Map -> viewModel.navigate(Screen.TaskHome(screen.taskId))
                         is Screen.Capture -> viewModel.pauseContinuous(screen.taskId, screen.plotId)
-                        is Screen.Rating -> viewModel.navigate(Screen.Capture(screen.taskId, screen.plotId, false))
+                        is Screen.Rating -> {
+                            if (screen.fromCapture) {
+                                viewModel.navigate(Screen.Capture(screen.taskId, screen.plotId, false))
+                            } else {
+                                viewModel.navigate(Screen.TaskHome(screen.taskId))
+                            }
+                        }
                         else -> viewModel.navigate(Screen.TaskList)
                     }
                 }
@@ -206,7 +219,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 viewModel.prepareCapture(task, plot)?.let { cameraLauncher.launch(it) }
                             }
                         )
-                        is Screen.Rating -> RatingScreen(viewModel, screen.taskId, screen.plotId)
+                        is Screen.Rating -> RatingScreen(viewModel, screen.taskId, screen.plotId, screen.fromCapture)
                     }
 
                     viewModel.busyText?.let { text ->
@@ -277,14 +290,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return false
     }
 
-    private fun sharePackage(file: File, mime: String, title: String) {
+    private fun sharePackage(file: File, mime: String, title: String, target: ShareTarget? = null) {
         try {
             val uri = com.fieldcapture.app.io.ImageFileProvider.uriForFile(file, mime)
             val intent = Intent(Intent.ACTION_SEND).apply {
-                type = mime
+                type = "*/*"
                 putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, title)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 clipData = ClipData.newUri(contentResolver, title, uri)
+            }
+            if (target != null) {
+                for (packageName in target.packageCandidates) {
+                    try {
+                        startActivity(Intent(intent).setPackage(packageName))
+                        return
+                    } catch (_: ActivityNotFoundException) {
+                    } catch (_: SecurityException) {
+                    }
+                }
+                Toast.makeText(this, "${target.label} 未安装，已打开系统分享", Toast.LENGTH_LONG).show()
             }
             startActivity(Intent.createChooser(intent, title))
         } catch (error: Throwable) {
@@ -344,7 +370,7 @@ private fun TaskCard(viewModel: MainViewModel, task: TaskEntity) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(task.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${stats.done}/${stats.total} 完成  ${stats.percent}% · ${task.routeMode.routeLabel()}", color = Muted)
-            Text("快评 ${task.quickRatingEnabled.onOff()} · 连拍 ${task.continuousCaptureEnabled.onOff()} · 语音 ${task.voiceAnnounceEnabled.onOff()}", color = Muted, fontSize = 13.sp)
+            Text("表型 ${task.phenotypeSummary()} · 连拍 ${task.continuousCaptureEnabled.onOff()} · 语音 ${task.voiceAnnounceEnabled.onOff()}", color = Muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = { viewModel.navigate(Screen.TaskHome(task.id)) }, modifier = Modifier.weight(1f)) { Text("打开") }
                 OutlinedButton(onClick = { viewModel.duplicateTask(task.id) }, modifier = Modifier.weight(1f)) { Text("复制") }
@@ -358,33 +384,27 @@ private fun TaskCard(viewModel: MainViewModel, task: TaskEntity) {
 private fun CreateTaskScreen(viewModel: MainViewModel, onPickExcel: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var routeMode by remember { mutableStateOf(ROUTE_SNAKE) }
-    var quickRating by remember { mutableStateOf(false) }
     var continuous by remember { mutableStateOf(true) }
     var voice by remember { mutableStateOf(true) }
-    var fieldName by remember { mutableStateOf("病害等级") }
-    var options by remember { mutableStateOf("0,1,2,3,4,5") }
+    var specs by remember { mutableStateOf(defaultPhenotypeSpecs()) }
     val context = LocalContext.current
 
     PageScrollable {
         Text("新建任务", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("2.1 默认直接导入地图式 Excel，不需要整理成长表。", color = Muted)
+        Text("直接导入地图式 Excel，再按表型配置逐小区采集。", color = Muted)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(name, { name = it }, label = { Text("任务名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer(Modifier.height(10.dp))
         Text("采集路线", fontWeight = FontWeight.Bold)
         RoutePicker(routeMode) { routeMode = it }
-        SettingSwitch("拍照后快速勾选等级", quickRating) {
-            quickRating = it
-            if (it) continuous = false
-        }
-        SettingSwitch("快评关闭时启用连拍", continuous) {
+        SettingSwitch("连拍", continuous) {
             continuous = it
-            if (it) quickRating = false
         }
         SettingSwitch("播报下一个小区名称", voice) { voice = it }
-        OutlinedTextField(fieldName, { fieldName = it }, label = { Text("快评字段名") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(options, { options = it }, label = { Text("等级选项") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        SectionTitle("表型配置")
+        Text("可添加病害等级、株高、叶长等字段；勾选快评的字段会进入录入流程，关闭拍照则不会调用相机。", color = Muted)
+        PhenotypeSpecEditor(specs = specs, onChange = { specs = it })
         Spacer(Modifier.height(14.dp))
         PrimaryButton("创建并导入 Excel 地图", Modifier.fillMaxWidth()) {
             if (name.trim().isBlank()) {
@@ -393,11 +413,9 @@ private fun CreateTaskScreen(viewModel: MainViewModel, onPickExcel: (String) -> 
                 viewModel.createTask(
                     name = name,
                     routeMode = routeMode,
-                    quickRating = quickRating,
                     continuousCapture = continuous,
                     voiceAnnounce = voice,
-                    ratingFieldName = fieldName,
-                    ratingOptions = options,
+                    phenotypeSpecs = specs,
                     onCreated = onPickExcel
                 )
             }
@@ -413,41 +431,67 @@ private fun TaskHomeScreen(viewModel: MainViewModel, taskId: String, onPickExcel
     val currentTask = task ?: return Loading("正在读取任务")
     val stats = plots.stats()
     var routeMode by remember(currentTask.routeMode) { mutableStateOf(currentTask.routeMode) }
-    var quick by remember(currentTask.quickRatingEnabled) { mutableStateOf(currentTask.quickRatingEnabled) }
     var continuous by remember(currentTask.continuousCaptureEnabled) { mutableStateOf(currentTask.continuousCaptureEnabled) }
     var voice by remember(currentTask.voiceAnnounceEnabled) { mutableStateOf(currentTask.voiceAnnounceEnabled) }
+    var specs by remember(currentTask.phenotypeConfig) { mutableStateOf(currentTask.phenotypeSpecs()) }
+    val hasImageCapture = currentTask.hasImageCapture()
+    val startLabel = when {
+        hasImageCapture && stats.done == 0 -> "开始采集"
+        hasImageCapture -> "继续采集"
+        stats.done == 0 -> "开始录入"
+        else -> "继续录入"
+    }
+    val continuousLabel = if (hasImageCapture) "开始连拍" else "开始连续录入"
 
     PageScrollable {
         Text(currentTask.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("${stats.done}/${stats.total} 完成  ${stats.percent}% · 地图 ${currentTask.mapRows} 行 x ${currentTask.mapColumns} 列", color = Muted)
+        Text("表型 ${currentTask.phenotypeSummary()}", color = Muted)
         Spacer(Modifier.height(8.dp))
         SectionTitle("采集设置")
         RoutePicker(routeMode) {
             routeMode = it
-            viewModel.updateTaskSettings(currentTask, quick, continuous, voice, routeMode)
-        }
-        SettingSwitch("快速勾选", quick) {
-            quick = it
-            if (it) continuous = false
-            viewModel.updateTaskSettings(currentTask, quick, continuous, voice, routeMode)
+            viewModel.updateTaskSettings(currentTask, continuous, voice, routeMode)
         }
         SettingSwitch("连拍", continuous) {
             continuous = it
-            if (it) quick = false
-            viewModel.updateTaskSettings(currentTask, quick, continuous, voice, routeMode)
+            viewModel.updateTaskSettings(currentTask, continuous, voice, routeMode)
         }
         SettingSwitch("语音播报", voice) {
             voice = it
-            viewModel.updateTaskSettings(currentTask, quick, continuous, voice, routeMode)
+            viewModel.updateTaskSettings(currentTask, continuous, voice, routeMode)
         }
         Spacer(Modifier.height(12.dp))
-        PrimaryButton("继续采集", Modifier.fillMaxWidth()) { viewModel.startCapture(taskId, false) }
-        PrimaryButton("开始连拍", Modifier.fillMaxWidth()) { viewModel.startCapture(taskId, true) }
+        SectionTitle("表型配置")
+        Text("编辑后点保存表型配置，再开始采集。", color = Muted)
+        PhenotypeSpecEditor(specs = specs, onChange = { specs = it })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { viewModel.saveTaskPhenotypes(currentTask, specs) }, modifier = Modifier.weight(1f)) {
+                Text("保存表型配置")
+            }
+            OutlinedButton(onClick = { specs = currentTask.phenotypeSpecs() }, modifier = Modifier.weight(1f)) {
+                Text("恢复当前")
+            }
+        }
+        PrimaryButton(startLabel, Modifier.fillMaxWidth()) { viewModel.startCapture(taskId, false) }
+        PrimaryButton(continuousLabel, Modifier.fillMaxWidth()) { viewModel.startCapture(taskId, true) }
         OutlinedButton(onClick = { viewModel.navigate(Screen.Map(taskId)) }, modifier = Modifier.fillMaxWidth()) { Text("小区地图") }
         OutlinedButton(onClick = onPickExcel, modifier = Modifier.fillMaxWidth()) { Text("重新导入 Excel 地图") }
         OutlinedButton(onClick = { viewModel.duplicateTask(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("复制任务") }
-        OutlinedButton(onClick = { viewModel.exportTaskPackage(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("导出任务包") }
-        Button(onClick = { viewModel.shareTaskPackage(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("结束并分享") }
+        SectionTitle("导出与分享")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { viewModel.shareTaskPackage(taskId, ShareTarget.QQ) }, modifier = Modifier.weight(1f)) {
+                Text("QQ")
+            }
+            OutlinedButton(onClick = { viewModel.shareTaskPackage(taskId, ShareTarget.WECHAT) }, modifier = Modifier.weight(1f)) {
+                Text("微信")
+            }
+            OutlinedButton(onClick = { viewModel.shareTaskPackage(taskId, ShareTarget.QUARK) }, modifier = Modifier.weight(1f)) {
+                Text("夸克网盘")
+            }
+        }
+        OutlinedButton(onClick = { viewModel.exportTaskPackage(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("保存到本机") }
+        Button(onClick = { viewModel.shareTaskPackage(taskId) }, modifier = Modifier.fillMaxWidth()) { Text("系统分享") }
         TextButton(onClick = { viewModel.navigate(Screen.TaskList) }) { Text("返回任务列表") }
     }
 }
@@ -460,6 +504,14 @@ private fun MapScreen(viewModel: MainViewModel, taskId: String) {
     val byCell = plots.associateBy { it.rowIndex to it.columnIndex }
     val rows = maxOf(currentTask.mapRows, plots.maxOfOrNull { it.rowIndex } ?: 1)
     val columns = maxOf(currentTask.mapColumns, plots.maxOfOrNull { it.columnIndex } ?: 1)
+    val stats = plots.stats()
+    val hasImageCapture = currentTask.hasImageCapture()
+    val startLabel = when {
+        hasImageCapture && stats.done == 0 -> "开始采集"
+        hasImageCapture -> "继续采集"
+        stats.done == 0 -> "开始录入"
+        else -> "继续录入"
+    }
     val vertical = rememberScrollState()
     val horizontal = rememberScrollState()
 
@@ -481,7 +533,7 @@ private fun MapScreen(viewModel: MainViewModel, taskId: String) {
                             val plot = byCell[row to column]
                             MapCell(plot) {
                                 if (plot != null && plot.status != STATUS_UNAVAILABLE) {
-                                    viewModel.navigate(Screen.Capture(taskId, plot.id, false))
+                                    viewModel.openPlot(taskId, plot.id, false)
                                 }
                             }
                         }
@@ -490,7 +542,7 @@ private fun MapScreen(viewModel: MainViewModel, taskId: String) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { viewModel.startCapture(taskId, false) }) { Text("继续采集") }
+            Button(onClick = { viewModel.startCapture(taskId, false) }) { Text(startLabel) }
             OutlinedButton(onClick = { viewModel.navigate(Screen.TaskHome(taskId)) }) { Text("任务首页") }
         }
     }
@@ -524,14 +576,16 @@ private fun CaptureScreen(
     Page {
         Text(currentTask.name, color = Muted)
         Text("${stats.done}/${stats.total} 完成  ${stats.percent}%", color = Muted)
+        Text("表型 ${currentTask.phenotypeSummary()}", color = Muted)
         Spacer(Modifier.height(12.dp))
         Text(currentPlot.displayName, modifier = Modifier.fillMaxWidth(), fontSize = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text("第${currentPlot.rowIndex}行，第${currentPlot.columnIndex}列", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Muted)
         currentPlot.plotAlias?.let {
             Text("别名：$it", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Muted)
         }
-        currentPlot.rating?.let {
-            Text("${currentTask.ratingFieldName}：$it", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Muted)
+        val summary = currentPlot.phenotypeSummary(currentTask.phenotypeSpecs())
+        if (summary.isNotBlank()) {
+            Text(summary, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Muted, maxLines = 2)
         }
         Spacer(Modifier.height(16.dp))
         PrimaryButton("拍照", Modifier.fillMaxWidth().height(76.dp), fontSize = 24.sp) {
@@ -553,33 +607,64 @@ private fun CaptureScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RatingScreen(viewModel: MainViewModel, taskId: String, plotId: String) {
+private fun RatingScreen(viewModel: MainViewModel, taskId: String, plotId: String, fromCapture: Boolean) {
     val task by viewModel.task(taskId).collectAsState(initial = null)
     val plot by viewModel.plot(plotId).collectAsState(initial = null)
     val currentTask = task ?: return Loading("正在读取任务")
     val currentPlot = plot ?: return Loading("正在读取小区")
-    val options = currentTask.ratingOptions
-        .replace('，', ',')
-        .replace('；', ',')
-        .split(',', ';')
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .ifEmpty { listOf("0", "1", "2", "3", "4", "5") }
+    val allSpecs = currentTask.phenotypeSpecs()
+    val quickSpecs = allSpecs.filter { it.quickEntry }.sortedBy { it.displayLabel() }
+    val extraSpecs = allSpecs.filterNot { it.quickEntry }.sortedBy { it.displayLabel() }
+    var values by remember(currentPlot.id) { mutableStateOf<Map<String, String>>(currentPlot.phenotypeValues()) }
+
+    LaunchedEffect(currentPlot.id) {
+        if (!fromCapture) {
+            viewModel.announceNext(currentTask, currentPlot)
+        }
+    }
 
     PageScrollable {
         Text(currentPlot.displayName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("图片已保存，快速选择${currentTask.ratingFieldName}", color = Muted)
+        Text(if (fromCapture) "图片已保存，请录入表型" else "不拍照，直接录入表型", color = Muted)
+        Text(currentTask.phenotypeSummary(), color = Muted)
         Spacer(Modifier.height(12.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { option ->
-                Button(onClick = { viewModel.rateAndAdvance(currentTask, currentPlot, option) }, modifier = Modifier.size(82.dp, 58.dp)) {
-                    Text(option, fontSize = 22.sp)
-                }
+        if (quickSpecs.isNotEmpty()) {
+            SectionTitle("快评字段")
+            quickSpecs.forEach { spec ->
+                PhenotypeValueField(
+                    spec = spec,
+                    value = values[spec.id].orEmpty(),
+                    onValueChange = { newValue ->
+                        values = values.toMutableMap().apply { put(spec.id, newValue) }
+                    }
+                )
+            }
+        } else {
+            Text("当前未设置快评字段，下面直接录入表型。", color = Muted)
+        }
+        if (extraSpecs.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            SectionTitle(if (quickSpecs.isEmpty()) "表型录入" else "其他表型")
+            extraSpecs.forEach { spec ->
+                PhenotypeValueField(
+                    spec = spec,
+                    value = values[spec.id].orEmpty(),
+                    onValueChange = { newValue ->
+                        values = values.toMutableMap().apply { put(spec.id, newValue) }
+                    }
+                )
             }
         }
-        Spacer(Modifier.height(14.dp))
-        OutlinedButton(onClick = { viewModel.navigate(Screen.Capture(taskId, plotId, false)) }, modifier = Modifier.fillMaxWidth()) { Text("再拍一张") }
-        OutlinedButton(onClick = { viewModel.rateAndAdvance(currentTask, currentPlot, null) }, modifier = Modifier.fillMaxWidth()) { Text("不评，进入下一张") }
+        Spacer(Modifier.height(10.dp))
+        PrimaryButton("保存并进入下一张", Modifier.fillMaxWidth()) {
+            viewModel.saveAssessment(currentTask, currentPlot, values)
+        }
+        if (fromCapture) {
+            OutlinedButton(onClick = { viewModel.navigate(Screen.Capture(taskId, plotId, false)) }, modifier = Modifier.fillMaxWidth()) { Text("重新拍照") }
+        } else {
+            OutlinedButton(onClick = { viewModel.navigate(Screen.TaskHome(taskId)) }, modifier = Modifier.fillMaxWidth()) { Text("返回任务首页") }
+        }
+        OutlinedButton(onClick = { viewModel.skipPlot(currentTask, currentPlot) }, modifier = Modifier.fillMaxWidth()) { Text("跳过此小区") }
     }
 }
 
@@ -609,6 +694,145 @@ private fun SettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boo
     ) {
         Text(label, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PhenotypeSpecEditor(specs: List<PhenotypeSpec>, onChange: (List<PhenotypeSpec>) -> Unit) {
+    val currentSpecs = if (specs.isEmpty()) defaultPhenotypeSpecs() else specs
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        currentSpecs.forEachIndexed { index, spec ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("表型 ${index + 1}", fontWeight = FontWeight.Bold)
+                        TextButton(
+                            onClick = {
+                                val next = currentSpecs.toMutableList()
+                                if (next.size > 1) {
+                                    next.removeAll { it.id == spec.id }
+                                    onChange(next.ifEmpty { defaultPhenotypeSpecs() })
+                                }
+                            },
+                            enabled = currentSpecs.size > 1
+                        ) { Text("删除") }
+                    }
+                    OutlinedTextField(
+                        value = spec.category,
+                        onValueChange = { value -> onChange(currentSpecs.map { if (it.id == spec.id) it.copy(category = value) else it }) },
+                        label = { Text("类别") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = spec.name,
+                        onValueChange = { value -> onChange(currentSpecs.map { if (it.id == spec.id) it.copy(name = value) else it }) },
+                        label = { Text("字段") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = spec.unit,
+                        onValueChange = { value -> onChange(currentSpecs.map { if (it.id == spec.id) it.copy(unit = value) else it }) },
+                        label = { Text("单位") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = spec.options,
+                        onValueChange = { value -> onChange(currentSpecs.map { if (it.id == spec.id) it.copy(options = value) else it }) },
+                        label = { Text("选项，逗号分隔") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    SettingSwitch("加入快评", spec.quickEntry) { checked ->
+                        onChange(currentSpecs.map { item -> if (item.id == spec.id) item.copy(quickEntry = checked) else item })
+                    }
+                    SettingSwitch("拍摄图像", spec.captureImage) { checked ->
+                        onChange(currentSpecs.map { item -> if (item.id == spec.id) item.copy(captureImage = checked) else item })
+                    }
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = {
+                onChange(
+                    currentSpecs + PhenotypeSpec(
+                        category = "表型",
+                        name = "新字段",
+                        unit = "",
+                        quickEntry = true,
+                        captureImage = true,
+                        options = ""
+                    )
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("添加表型") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PhenotypeValueField(
+    spec: PhenotypeSpec,
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+    val options = spec.options
+        .replace('，', ',')
+        .replace('；', ',')
+        .split(',', ';')
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(spec.displayLabel(), fontWeight = FontWeight.Bold)
+            Text(spec.detailLabel(), color = Muted, fontSize = 13.sp)
+            if (options.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    options.forEach { option ->
+                        val selected = value == option
+                        Button(
+                            onClick = { onValueChange(option) },
+                            colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors(),
+                            modifier = Modifier.height(44.dp)
+                        ) { Text(option) }
+                    }
+                }
+                if (value.isNotBlank() && value !in options) {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        label = { Text(if (spec.unit.isBlank()) "其他值" else "其他值（${spec.unit}）") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            } else {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    label = { Text(if (spec.unit.isBlank()) "填写数值" else "填写数值（${spec.unit}）") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+            }
+        }
     }
 }
 

@@ -2,13 +2,13 @@ package com.fieldcapture.app.io
 
 import android.content.Context
 import android.net.Uri
+import android.util.Xml
 import com.fieldcapture.app.data.ImportStats
 import com.fieldcapture.app.data.PlotEntity
 import com.fieldcapture.app.data.ROUTE_SNAKE
 import com.fieldcapture.app.data.STATUS_PENDING
 import com.fieldcapture.app.data.STATUS_UNAVAILABLE
 import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedInputStream
 import java.util.Locale
 import java.util.UUID
@@ -97,7 +97,7 @@ object XlsxMapImporter {
             while (true) {
                 val entry = zip.nextEntry ?: return emptyList()
                 if (entry.name != "xl/sharedStrings.xml") continue
-                val parser = XmlPullParserFactory.newInstance().newPullParser()
+                val parser = Xml.newPullParser()
                 parser.setInput(zip, "UTF-8")
                 val strings = mutableListOf<String>()
                 var current: StringBuilder? = null
@@ -150,7 +150,7 @@ object XlsxMapImporter {
                 val entry = zip.nextEntry ?: return emptyList()
                 if (entry.name != sheetPath) continue
 
-                val parser = XmlPullParserFactory.newInstance().newPullParser()
+                val parser = Xml.newPullParser()
                 parser.setInput(zip, "UTF-8")
                 val cells = mutableListOf<RawCell>()
                 var currentRow = 0

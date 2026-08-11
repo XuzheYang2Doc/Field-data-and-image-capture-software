@@ -3,6 +3,12 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.quark.browser" />
+        <package android:name="com.quark.browser.pad" />
+        <package android:name="com.ucpro" />
+        <package android:name="com.ucpro.pad" />
     </queries>
 
     <application
