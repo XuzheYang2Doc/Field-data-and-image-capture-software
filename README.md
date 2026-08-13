@@ -3,6 +3,7 @@
 面向田间小区拍照记录的 Android 应用。先导入 Excel 地图，再按 S 形或按列顺序逐个拍原图；需要快评时可以拍完勾等级，不需要快评时会直接进入下一张，适合现场连续采集。
 
 当前版本：2.2.1
+点击下载最新版本安装包：https://github.com/XuzheYang2Doc/Field-data-and-image-capture-software/releases
 
 ## 主要功能
 
@@ -26,49 +27,4 @@
 4. 按语音提示和地图状态逐个拍摄小区。
 5. 采集结束后导出任务包，或直接结束并分享。
 
-## 构建
 
-需要 JDK 17 和 Android SDK。本机开发推荐使用仓库里的本地构建脚本，它会固定使用已有 JDK 17 和 Gradle 8.7，避免重复下载：
-
-```powershell
-.\build-release-local.bat
-```
-
-正式签名需要本地提供 `keystore.properties` 和对应 keystore。签名文件不要提交到公开仓库。
-
-本次正式版 APK 已生成在：
-
-```text
-dist/field-image-capture-v2.2.1-release.apk
-```
-
-## 不提交的本地文件
-
-这些文件只属于本机环境或签名环境，不应上传到公开仓库：
-
-- `keystore.properties`
-- `release-keystore/`
-- `.tools/`
-- `local.properties`
-- `.gradle/`
-- `app/build/`
-- `dist/*.apk`
-
-## 发布到 GitHub
-
-第一次推送仓库时：
-
-```powershell
-git remote add origin https://github.com/你的账号/你的仓库.git
-git add .
-git commit -m "Release v2.2.1"
-git push -u origin main
-git tag v2.2.1
-git push origin v2.2.1
-```
-
-如果安装了 GitHub CLI，可以把 APK 作为 Release 附件发布：
-
-```powershell
-gh release create v2.2.1 .\dist\field-image-capture-v2.2.1-release.apk --title "v2.2.1" --notes "田间图像采集 2.2.1：新增任务重命名、四角起点、多图追加拍摄和纯表型录入，并优化本机构建脚本。"
-```
