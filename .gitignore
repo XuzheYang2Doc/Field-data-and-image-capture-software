@@ -1,5 +1,7 @@
 .gradle/
 .gradle-home/
+.tmp/
+.toolchain/
 build/
 app/build/
 local.properties

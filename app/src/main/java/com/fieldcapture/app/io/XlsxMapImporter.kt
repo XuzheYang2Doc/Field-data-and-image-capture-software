@@ -5,9 +5,9 @@ import android.net.Uri
 import android.util.Xml
 import com.fieldcapture.app.data.ImportStats
 import com.fieldcapture.app.data.PlotEntity
-import com.fieldcapture.app.data.ROUTE_SNAKE
 import com.fieldcapture.app.data.STATUS_PENDING
 import com.fieldcapture.app.data.STATUS_UNAVAILABLE
+import com.fieldcapture.app.data.withRouteOrder
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.util.Locale
@@ -26,7 +26,7 @@ private data class RawCell(
 )
 
 object XlsxMapImporter {
-    fun importMap(context: Context, uri: Uri, taskId: String, routeMode: String): ImportResult {
+    fun importMap(context: Context, uri: Uri, taskId: String, routeMode: String, startCorner: String): ImportResult {
         val sharedStrings = readSharedStrings(context, uri)
         val sheetPath = findFirstSheetPath(context, uri)
             ?: throw IllegalArgumentException("没有在 Excel 中找到工作表")
@@ -66,7 +66,7 @@ object XlsxMapImporter {
                 sortOrder = -1,
                 status = if (isUnavailableText(name)) STATUS_UNAVAILABLE else STATUS_PENDING
             )
-        }.assignSortOrder(routeMode)
+        }.withRouteOrder(routeMode, startCorner)
 
         val stats = ImportStats(
             rows = maxRow - minRow + 1,
@@ -76,20 +76,6 @@ object XlsxMapImporter {
             duplicateNames = duplicateNames
         )
         return ImportResult(plots, stats)
-    }
-
-    private fun List<PlotEntity>.assignSortOrder(routeMode: String): List<PlotEntity> {
-        var order = 0
-        val orderById = mutableMapOf<String, Int>()
-        val byColumn = filterNot { it.status == STATUS_UNAVAILABLE }
-            .groupBy { it.columnIndex }
-            .toSortedMap()
-        byColumn.entries.forEachIndexed { index, entry ->
-            val sortedRows = entry.value.sortedBy { it.rowIndex }
-                .let { if (routeMode == ROUTE_SNAKE && index % 2 == 1) it.asReversed() else it }
-            sortedRows.forEach { plot -> orderById[plot.id] = order++ }
-        }
-        return map { plot -> plot.copy(sortOrder = orderById[plot.id] ?: -1) }
     }
 
     private fun readSharedStrings(context: Context, uri: Uri): List<String> {

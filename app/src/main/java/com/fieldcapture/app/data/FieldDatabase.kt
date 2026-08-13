@@ -26,6 +26,10 @@ const val STATUS_UNAVAILABLE = "unavailable"
 
 const val ROUTE_SNAKE = "snake"
 const val ROUTE_COLUMN = "column"
+const val START_TOP_LEFT = "top_left"
+const val START_TOP_RIGHT = "top_right"
+const val START_BOTTOM_LEFT = "bottom_left"
+const val START_BOTTOM_RIGHT = "bottom_right"
 
 @Entity(tableName = "tasks")
 data class TaskEntity(
@@ -40,6 +44,8 @@ data class TaskEntity(
     val ratingFieldName: String = "病害等级",
     val ratingOptions: String = "0,1,2,3,4,5",
     val phenotypeConfig: String = "",
+    val imageCaptureEnabled: Boolean = true,
+    val startCorner: String = START_TOP_LEFT,
     val mapRows: Int = 0,
     val mapColumns: Int = 0
 )
@@ -183,6 +189,9 @@ abstract class FieldDao {
     @Query("UPDATE plots SET status = :status WHERE id = :plotId")
     abstract suspend fun updatePlotStatus(plotId: String, status: String)
 
+    @Query("UPDATE plots SET sortOrder = :sortOrder WHERE id = :plotId")
+    abstract suspend fun updatePlotSortOrder(plotId: String, sortOrder: Int)
+
     @Query("UPDATE plots SET status = :status, rating = :rating WHERE id = :plotId")
     abstract suspend fun updatePlotRating(plotId: String, rating: String?, status: String)
 
@@ -214,7 +223,7 @@ abstract class FieldDao {
 
 @Database(
     entities = [TaskEntity::class, PlotEntity::class, PhotoEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FieldDatabase : RoomDatabase() {
@@ -229,7 +238,7 @@ abstract class FieldDatabase : RoomDatabase() {
                     context.applicationContext,
                     FieldDatabase::class.java,
                     "field_capture_v2.db"
-                ).addMigrations(MIGRATION_2_3).fallbackToDestructiveMigration().build().also { instance = it }
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4).fallbackToDestructiveMigration().build().also { instance = it }
             }
         }
     }
@@ -239,5 +248,12 @@ private val MIGRATION_2_3 = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE tasks ADD COLUMN phenotypeConfig TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE plots ADD COLUMN phenotypeData TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+private val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN imageCaptureEnabled INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN startCorner TEXT NOT NULL DEFAULT 'top_left'")
     }
 }

@@ -27,6 +27,7 @@ import com.fieldcapture.app.data.quickPhenotypeSpecs
 import com.fieldcapture.app.data.phenotypeSummary
 import com.fieldcapture.app.data.TaskEntity
 import com.fieldcapture.app.data.stats
+import com.fieldcapture.app.data.withRouteOrder
 import com.fieldcapture.app.io.ImageFileProvider
 import com.fieldcapture.app.io.XlsxMapImporter
 import com.fieldcapture.app.io.createPhotoFile
@@ -121,6 +122,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun createTask(
         name: String,
         routeMode: String,
+        startCorner: String,
+        imageCaptureEnabled: Boolean,
         continuousCapture: Boolean,
         voiceAnnounce: Boolean,
         phenotypeSpecs: List<PhenotypeSpec>,
@@ -134,6 +137,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             createdAt = now,
             updatedAt = now,
             routeMode = routeMode,
+            startCorner = startCorner,
+            imageCaptureEnabled = imageCaptureEnabled,
             continuousCaptureEnabled = continuousCapture,
             voiceAnnounceEnabled = voiceAnnounce
         ).withPhenotypeSpecs(phenotypeSpecs)
@@ -141,6 +146,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dao.upsertTask(task)
             screen = Screen.TaskHome(taskId)
             onCreated(taskId)
+        }
+    }
+
+    fun renameTask(task: TaskEntity, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank() || trimmed == task.name) return
+        viewModelScope.launch {
+            dao.updateTask(task.copy(name = trimmed, updatedAt = nowText()))
+            eventsChannel.send(UiEvent.Toast("任务已重命名"))
         }
     }
 
@@ -183,18 +197,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         task: TaskEntity,
         continuousCapture: Boolean,
         voiceAnnounce: Boolean,
-        routeMode: String
+        routeMode: String,
+        startCorner: String,
+        imageCaptureEnabled: Boolean
     ) {
         viewModelScope.launch {
-            dao.updateTask(
-                task.copy(
-                    continuousCaptureEnabled = continuousCapture,
-                    voiceAnnounceEnabled = voiceAnnounce,
-                    routeMode = routeMode,
-                    updatedAt = nowText()
-                )
+            val nextTask = task.copy(
+                continuousCaptureEnabled = continuousCapture,
+                voiceAnnounceEnabled = voiceAnnounce,
+                routeMode = routeMode,
+                startCorner = startCorner,
+                imageCaptureEnabled = imageCaptureEnabled,
+                updatedAt = nowText()
             )
+            dao.updateTask(nextTask)
+            if (routeMode != task.routeMode || startCorner != task.startCorner) {
+                reorderPlots(nextTask)
+            }
             eventsChannel.send(UiEvent.Toast("设置已保存"))
+        }
+    }
+
+    private suspend fun reorderPlots(task: TaskEntity) {
+        val plots = dao.getPlots(task.id).withRouteOrder(task.routeMode, task.startCorner)
+        for (plot in plots) {
+            dao.updatePlotSortOrder(plot.id, plot.sortOrder)
         }
     }
 
@@ -218,7 +245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val task = dao.getTask(taskId) ?: error("任务不存在")
                 val result = withContext(Dispatchers.IO) {
-                    XlsxMapImporter.importMap(getApplication(), uri, taskId, task.routeMode)
+                    XlsxMapImporter.importMap(getApplication(), uri, taskId, task.routeMode, task.startCorner)
                 }
                 dao.replacePlots(taskId, result.plots)
                 dao.updateTask(
@@ -351,7 +378,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun routeForTask(task: TaskEntity, plot: PlotEntity, autoLaunch: Boolean): Screen {
-        return if (task.hasImageCapture()) {
+        return if (task.imageCaptureEnabled && task.hasImageCapture()) {
             Screen.Capture(task.id, plot.id, autoLaunch)
         } else {
             Screen.Rating(task.id, plot.id, false)
@@ -514,6 +541,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             writer.write("created_at=${task.createdAt.cleanInfoValue()}\n")
             writer.write("updated_at=${task.updatedAt.cleanInfoValue()}\n")
             writer.write("route_mode=${task.routeMode}\n")
+            writer.write("start_corner=${task.startCorner}\n")
+            writer.write("image_capture_enabled=${task.imageCaptureEnabled}\n")
             writer.write("quick_rating_enabled=${task.quickRatingEnabled}\n")
             writer.write("continuous_capture_enabled=${task.continuousCaptureEnabled}\n")
             writer.write("voice_announce_enabled=${task.voiceAnnounceEnabled}\n")

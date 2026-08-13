@@ -70,6 +70,10 @@ import com.fieldcapture.app.data.PlotEntity
 import com.fieldcapture.app.data.PhenotypeSpec
 import com.fieldcapture.app.data.ROUTE_COLUMN
 import com.fieldcapture.app.data.ROUTE_SNAKE
+import com.fieldcapture.app.data.START_BOTTOM_LEFT
+import com.fieldcapture.app.data.START_BOTTOM_RIGHT
+import com.fieldcapture.app.data.START_TOP_LEFT
+import com.fieldcapture.app.data.START_TOP_RIGHT
 import com.fieldcapture.app.data.STATUS_COMPLETED
 import com.fieldcapture.app.data.STATUS_PHOTOGRAPHED
 import com.fieldcapture.app.data.STATUS_SKIPPED
@@ -80,6 +84,7 @@ import com.fieldcapture.app.data.phenotypeSpecs
 import com.fieldcapture.app.data.phenotypeSummary
 import com.fieldcapture.app.data.phenotypeValues
 import com.fieldcapture.app.data.hasImageCapture
+import com.fieldcapture.app.data.startCornerLabel
 import com.fieldcapture.app.data.stats
 import java.io.File
 import kotlinx.coroutines.delay
@@ -219,7 +224,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 viewModel.prepareCapture(task, plot)?.let { cameraLauncher.launch(it) }
                             }
                         )
-                        is Screen.Rating -> RatingScreen(viewModel, screen.taskId, screen.plotId, screen.fromCapture)
+                        is Screen.Rating -> RatingScreen(
+                            viewModel = viewModel,
+                            taskId = screen.taskId,
+                            plotId = screen.plotId,
+                            fromCapture = screen.fromCapture,
+                            onCamera = { task, plot ->
+                                viewModel.prepareCapture(task, plot)?.let { cameraLauncher.launch(it) }
+                            }
+                        )
                     }
 
                     viewModel.busyText?.let { text ->
@@ -366,15 +379,18 @@ private fun TaskListScreen(viewModel: MainViewModel) {
 private fun TaskCard(viewModel: MainViewModel, task: TaskEntity) {
     val plots by viewModel.plots(task.id).collectAsState(initial = emptyList())
     val stats = plots.stats()
+    val hasImageCapture = task.imageCaptureEnabled && task.hasImageCapture()
+    val actionLabel = if (hasImageCapture) "继续采集" else "继续录入"
+    val imageLabel = if (hasImageCapture) "图像 开" else "图像 关"
     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(8.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(task.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${stats.done}/${stats.total} 完成  ${stats.percent}% · ${task.routeMode.routeLabel()}", color = Muted)
-            Text("表型 ${task.phenotypeSummary()} · 连拍 ${task.continuousCaptureEnabled.onOff()} · 语音 ${task.voiceAnnounceEnabled.onOff()}", color = Muted, fontSize = 13.sp)
+            Text("${stats.done}/${stats.total} 完成  ${stats.percent}% · ${task.routeMode.routeLabel()} · 起点 ${task.startCorner.startCornerLabel()}", color = Muted)
+            Text("表型 ${task.phenotypeSummary()} · $imageLabel · 连续 ${task.continuousCaptureEnabled.onOff()} · 语音 ${task.voiceAnnounceEnabled.onOff()}", color = Muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = { viewModel.navigate(Screen.TaskHome(task.id)) }, modifier = Modifier.weight(1f)) { Text("打开") }
                 OutlinedButton(onClick = { viewModel.duplicateTask(task.id) }, modifier = Modifier.weight(1f)) { Text("复制") }
-                Button(onClick = { viewModel.startCapture(task.id, false) }, modifier = Modifier.weight(1f)) { Text("继续拍摄") }
+                Button(onClick = { viewModel.startCapture(task.id, false) }, modifier = Modifier.weight(1f)) { Text(actionLabel) }
             }
         }
     }
@@ -384,6 +400,8 @@ private fun TaskCard(viewModel: MainViewModel, task: TaskEntity) {
 private fun CreateTaskScreen(viewModel: MainViewModel, onPickExcel: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var routeMode by remember { mutableStateOf(ROUTE_SNAKE) }
+    var startCorner by remember { mutableStateOf(START_TOP_LEFT) }
+    var imageCaptureEnabled by remember { mutableStateOf(true) }
     var continuous by remember { mutableStateOf(true) }
     var voice by remember { mutableStateOf(true) }
     var specs by remember { mutableStateOf(defaultPhenotypeSpecs()) }
@@ -397,6 +415,9 @@ private fun CreateTaskScreen(viewModel: MainViewModel, onPickExcel: (String) -> 
         Spacer(Modifier.height(10.dp))
         Text("采集路线", fontWeight = FontWeight.Bold)
         RoutePicker(routeMode) { routeMode = it }
+        Text("地图起点", fontWeight = FontWeight.Bold)
+        StartCornerPicker(startCorner) { startCorner = it }
+        SettingSwitch("拍摄图像", imageCaptureEnabled) { imageCaptureEnabled = it }
         SettingSwitch("连拍", continuous) {
             continuous = it
         }
@@ -413,6 +434,8 @@ private fun CreateTaskScreen(viewModel: MainViewModel, onPickExcel: (String) -> 
                 viewModel.createTask(
                     name = name,
                     routeMode = routeMode,
+                    startCorner = startCorner,
+                    imageCaptureEnabled = imageCaptureEnabled,
                     continuousCapture = continuous,
                     voiceAnnounce = voice,
                     phenotypeSpecs = specs,
@@ -430,11 +453,14 @@ private fun TaskHomeScreen(viewModel: MainViewModel, taskId: String, onPickExcel
     val plots by viewModel.plots(taskId).collectAsState(initial = emptyList())
     val currentTask = task ?: return Loading("正在读取任务")
     val stats = plots.stats()
+    var taskName by remember(currentTask.id, currentTask.name) { mutableStateOf(currentTask.name) }
     var routeMode by remember(currentTask.routeMode) { mutableStateOf(currentTask.routeMode) }
+    var startCorner by remember(currentTask.startCorner) { mutableStateOf(currentTask.startCorner) }
+    var imageCaptureEnabled by remember(currentTask.imageCaptureEnabled) { mutableStateOf(currentTask.imageCaptureEnabled) }
     var continuous by remember(currentTask.continuousCaptureEnabled) { mutableStateOf(currentTask.continuousCaptureEnabled) }
     var voice by remember(currentTask.voiceAnnounceEnabled) { mutableStateOf(currentTask.voiceAnnounceEnabled) }
     var specs by remember(currentTask.phenotypeConfig) { mutableStateOf(currentTask.phenotypeSpecs()) }
-    val hasImageCapture = currentTask.hasImageCapture()
+    val hasImageCapture = currentTask.imageCaptureEnabled && currentTask.hasImageCapture()
     val startLabel = when {
         hasImageCapture && stats.done == 0 -> "开始采集"
         hasImageCapture -> "继续采集"
@@ -442,24 +468,57 @@ private fun TaskHomeScreen(viewModel: MainViewModel, taskId: String, onPickExcel
         else -> "继续录入"
     }
     val continuousLabel = if (hasImageCapture) "开始连拍" else "开始连续录入"
+    val saveSettings = {
+        viewModel.updateTaskSettings(
+            task = currentTask,
+            continuousCapture = continuous,
+            voiceAnnounce = voice,
+            routeMode = routeMode,
+            startCorner = startCorner,
+            imageCaptureEnabled = imageCaptureEnabled
+        )
+    }
 
     PageScrollable {
         Text(currentTask.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("${stats.done}/${stats.total} 完成  ${stats.percent}% · 地图 ${currentTask.mapRows} 行 x ${currentTask.mapColumns} 列", color = Muted)
         Text("表型 ${currentTask.phenotypeSummary()}", color = Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = taskName,
+                onValueChange = { taskName = it },
+                label = { Text("任务名称") },
+                modifier = Modifier.weight(1f),
+                singleLine = true
+            )
+            Button(
+                onClick = { viewModel.renameTask(currentTask, taskName) },
+                enabled = taskName.trim().isNotBlank() && taskName.trim() != currentTask.name,
+                modifier = Modifier.height(56.dp)
+            ) { Text("保存") }
+        }
         Spacer(Modifier.height(8.dp))
         SectionTitle("采集设置")
         RoutePicker(routeMode) {
             routeMode = it
-            viewModel.updateTaskSettings(currentTask, continuous, voice, routeMode)
+            saveSettings()
+        }
+        Text("地图起点", fontWeight = FontWeight.Bold)
+        StartCornerPicker(startCorner) {
+            startCorner = it
+            saveSettings()
+        }
+        SettingSwitch("拍摄图像", imageCaptureEnabled) {
+            imageCaptureEnabled = it
+            saveSettings()
         }
         SettingSwitch("连拍", continuous) {
             continuous = it
-            viewModel.updateTaskSettings(currentTask, continuous, voice, routeMode)
+            saveSettings()
         }
         SettingSwitch("语音播报", voice) {
             voice = it
-            viewModel.updateTaskSettings(currentTask, continuous, voice, routeMode)
+            saveSettings()
         }
         Spacer(Modifier.height(12.dp))
         SectionTitle("表型配置")
@@ -505,7 +564,7 @@ private fun MapScreen(viewModel: MainViewModel, taskId: String) {
     val rows = maxOf(currentTask.mapRows, plots.maxOfOrNull { it.rowIndex } ?: 1)
     val columns = maxOf(currentTask.mapColumns, plots.maxOfOrNull { it.columnIndex } ?: 1)
     val stats = plots.stats()
-    val hasImageCapture = currentTask.hasImageCapture()
+    val hasImageCapture = currentTask.imageCaptureEnabled && currentTask.hasImageCapture()
     val startLabel = when {
         hasImageCapture && stats.done == 0 -> "开始采集"
         hasImageCapture -> "继续采集"
@@ -607,7 +666,13 @@ private fun CaptureScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RatingScreen(viewModel: MainViewModel, taskId: String, plotId: String, fromCapture: Boolean) {
+private fun RatingScreen(
+    viewModel: MainViewModel,
+    taskId: String,
+    plotId: String,
+    fromCapture: Boolean,
+    onCamera: (TaskEntity, PlotEntity) -> Unit
+) {
     val task by viewModel.task(taskId).collectAsState(initial = null)
     val plot by viewModel.plot(plotId).collectAsState(initial = null)
     val currentTask = task ?: return Loading("正在读取任务")
@@ -660,7 +725,14 @@ private fun RatingScreen(viewModel: MainViewModel, taskId: String, plotId: Strin
             viewModel.saveAssessment(currentTask, currentPlot, values)
         }
         if (fromCapture) {
-            OutlinedButton(onClick = { viewModel.navigate(Screen.Capture(taskId, plotId, false)) }, modifier = Modifier.fillMaxWidth()) { Text("重新拍照") }
+            OutlinedButton(
+                onClick = { onCamera(currentTask, currentPlot) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("再拍一张本小区") }
+            OutlinedButton(
+                onClick = { viewModel.navigate(Screen.Capture(taskId, plotId, false)) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("返回拍照页") }
         } else {
             OutlinedButton(onClick = { viewModel.navigate(Screen.TaskHome(taskId)) }, modifier = Modifier.fillMaxWidth()) { Text("返回任务首页") }
         }
@@ -683,6 +755,35 @@ private fun RoutePicker(routeMode: String, onChange: (String) -> Unit) {
             modifier = Modifier.weight(1f)
         ) { Text("按列顺序") }
     }
+}
+
+@Composable
+private fun StartCornerPicker(startCorner: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            CornerButton(START_TOP_LEFT, startCorner, onChange, Modifier.weight(1f))
+            CornerButton(START_TOP_RIGHT, startCorner, onChange, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            CornerButton(START_BOTTOM_LEFT, startCorner, onChange, Modifier.weight(1f))
+            CornerButton(START_BOTTOM_RIGHT, startCorner, onChange, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun CornerButton(
+    corner: String,
+    selectedCorner: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val selected = corner == selectedCorner
+    Button(
+        onClick = { onChange(corner) },
+        colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors(),
+        modifier = modifier
+    ) { Text(corner.startCornerLabel()) }
 }
 
 @Composable
