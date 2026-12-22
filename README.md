@@ -1,9 +1,14 @@
+> [!IMPORTANT]
+> **田间图像采集软件已升级为 [田研 FieldMind](https://github.com/XuzheYang2Doc/FieldMind-Hub)。**
+>
+> 请前往 [FieldMind-Hub](https://github.com/XuzheYang2Doc/FieldMind-Hub) 查看使用手册，或直接[下载最新版 Android 应用和 Windows 工作站](https://github.com/XuzheYang2Doc/FieldMind-Hub/releases/latest)。本仓库保留旧版应用、文档和历史安装包。
+
 # 田间图像采集 Android
 
 面向田间小区拍照记录的 Android 应用。先导入 Excel 地图，再按 S 形或按列顺序逐个拍原图；需要快评时可以拍完勾等级，不需要快评时会直接进入下一张，适合现场连续采集。
 
 当前版本：2.2.1
-点击下载最新版本安装包：https://github.com/XuzheYang2Doc/Field-data-and-image-capture-software/releases
+旧版安装包：https://github.com/XuzheYang2Doc/Field-data-and-image-capture-software/releases
 
 ## 主要功能
 
