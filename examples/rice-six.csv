@@ -1,0 +1,7 @@
+plot_code,treatment,line,fresh_g,dry_g
+001,control,L07,12.6,3.2
+002,low_N,L07,15.2,3.1
+003,control,L12,14.4,3.6
+004,low_N,L12,0,0
+005,control,L16,12.8,
+006,low_N,L16,18.4,4.6

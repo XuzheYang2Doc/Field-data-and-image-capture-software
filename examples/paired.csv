@@ -1,0 +1,9 @@
+unit_id,group,value
+P1,A,0
+P2,A,2
+P3,A,5
+P4,A,7
+P3,B,8
+P2,B,4
+P4,B,8
+P1,B,4

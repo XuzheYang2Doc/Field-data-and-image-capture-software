@@ -1,0 +1,50 @@
+FieldMind 非商业使用许可协议 1.0
+FieldMind Noncommercial Use License 1.0
+LicenseRef-FieldMind-NC-1.0
+
+中文
+
+一、适用范围
+本许可适用于明确采用本许可的 FieldMind 版本中，权利人有权许可的原创软件及配套文档。仅因文件放在同一目录或一同交付，不改变其原有许可。已按 Apache License 2.0 或其他条款授予的权利继续有效。
+
+二、允许的使用
+任何个人或组织，无论身份、所在地或组织形式，均可在全球范围内免费、非独占地将本软件用于任何非商业目的，无须注册、申请或另行取得许可。在权利保护期内，只要遵守本许可，即可为这些目的安装、运行、复制、备份和内部部署软件。可为非商业目的研究、修改和编译合法取得的源码，在获准接触这些材料的团队内使用修改版。
+
+允许免费转发权利人已公开发布的原版安装包，以及在本许可下已公开发布的源码、文档和基于这些公开材料的修改版。转发须出于非商业目的，附带完整许可，保留版权、署名和第三方声明，标明修改内容并将本许可继续用于所涵盖的部分。不得冒充官方发布。未公开的源码、审计资料和其他保密材料不因本许可而获准对外披露。
+
+三、非商业目的
+以具体用途判断。非商业科研、教学、学习、公益、公共调查、非营利性育种和生态监测等均可使用。领取工资、获得科研经费、发表论文或由某类机构参与，本身不决定用途是否商业化。
+
+本许可不授权以取得商业利益或报酬为主要目的使用软件，包括销售或出租软件、向客户提供收费服务、将软件集成到商业产品中，以及直接用于以营利为目的的生产经营或商业研发。是否对软件本身收费并非唯一判断依据。此类用途须另有适用的授权。
+
+四、数据、成果与第三方内容
+本许可不要求用户将数据、照片、论文、观测结果或独立创作的扩展交给权利人，也不因使用软件而对这些内容主张权利。成果中包含的软件、受保护的第三方内容及另行约定的部分仍依相应条款处理。
+第三方代码、模型、权重、数据、字体、语音、Skill 和插件等按其各自许可使用。本许可不限制其他许可证或适用法律已赋予的权利，亦不授予他人商标权。
+
+五、责任
+本软件按现状提供。请独立复核重要记录、测量和模型输出，并保留备份。在适用法律允许的范围内，权利人不提供准确性、适用性或不中断运行的保证，且不对因使用本软件产生的损失承担责任。超出许可范围的使用应停止。法律另有强制规定的，从其规定。
+
+English
+
+1. Scope
+This license covers original software and accompanying documentation in FieldMind versions that expressly adopt it, to the extent the rights holders may license them. Bundling or storing files together does not change their licenses. Earlier grants under Apache License 2.0 or other terms remain in effect.
+
+2. Permissions
+Any person or organization, regardless of identity, location or legal form, may use the software worldwide for any noncommercial purpose, free of charge, on a nonexclusive basis and without registration, application or further permission. For the term of protection and subject to compliance with these terms, you may install, run, copy, back up and deploy it internally for these purposes. You may study, modify and compile lawfully obtained source code for noncommercial purposes and use modified versions within a team authorized to access those materials.
+
+For noncommercial purposes you may redistribute free of charge the holders' publicly released original installers, source code and documents publicly released under this license, and modifications of those public materials. Include this license, preserve copyright, attribution and third-party notices, identify changes and retain this license for the covered portions. Do not present a modified version as an official release. This license does not authorize disclosure of unpublished source code, audit materials or other confidential information.
+
+3. Noncommercial purposes
+The purpose of the particular use matters. Permitted examples include noncommercial research, education, study, public-interest work, public surveys, nonprofit breeding and ecological monitoring. Receiving a salary or research funding, publishing a paper or involving a particular type of institution does not by itself determine whether a use is commercial.
+
+This license does not grant permission to use the software primarily for commercial advantage or compensation, including selling or renting it, providing paid services to clients, integrating it into commercial products, or using it directly in for-profit operations or commercial research and development. Whether the software itself is sold is not decisive. Such uses require a separate applicable grant.
+
+4. Data, outputs and third-party works
+You need not provide your data, photos, papers, observations or independently authored extensions to the rights holders. Use of FieldMind gives them no claim to these materials. Software included in outputs, protected third-party content and separately agreed terms remain governed by the applicable terms.
+Third-party code, models, weights, data, fonts, speech assets, Skills and plugins remain subject to their respective licenses. This license does not restrict rights under other licenses or applicable law and does not grant rights to others' trademarks.
+
+5. Responsibility
+The software is provided as is. Independently check important records, measurements and model outputs and keep backups. To the extent permitted by law, the rights holders disclaim warranties of accuracy, fitness or uninterrupted operation and liability for losses arising from use. Stop uses outside the scope of permission. Mandatory law prevails.
+
+中英文表述不一致时，以中文为准。
+The Chinese text governs in case of discrepancy.
